@@ -49,6 +49,14 @@ spec:
     - web
     - websecure
   routes:
+    - match: Host(`words.ninja`) && PathPrefix(`/api-legacy`)
+      kind: Rule
+      middlewares:
+        - name: strip-api-legacy-prefix
+        - name: api-ratelimit
+      services:
+        - name: api-legacy
+          port: 8000
     - match: Host(`words.ninja`) && PathPrefix(`/api`)
       kind: Rule
       middlewares:

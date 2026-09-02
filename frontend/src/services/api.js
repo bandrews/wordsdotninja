@@ -1,18 +1,18 @@
 import axios from 'axios';
+import { getBackend, recordPerf } from './settings';
 
-// Use relative URL for API - works regardless of domain
-const API_BASE_URL = '/api';
-
-// Create axios instance with default config
+// The backend (and therefore the base URL, /api or /api-legacy) is chosen
+// per request from the user's settings, so switching backends in the
+// settings menu takes effect immediately.
 const api = axios.create({
-  baseURL: API_BASE_URL,
   timeout: 60000, // 60 second timeout for search operations
 });
 
 // Add request interceptor for logging
 api.interceptors.request.use(
   (config) => {
-    console.log(`API Request: ${config.method?.toUpperCase()} ${config.url}`);
+    config.baseURL = getBackend().baseURL;
+    console.log(`API Request: ${config.method?.toUpperCase()} ${config.baseURL}${config.url}`);
     return config;
   },
   (error) => {
@@ -72,9 +72,14 @@ export const getDictionaries = async () => {
 };
 
 /**
- * Search for patterns using the paginated API
+ * Search for patterns using the paginated API.
+ *
+ * The returned object is the API response plus a `perf` field with the
+ * browser-measured round trip and whatever timing the backend reported.
  */
 export const searchPatterns = async (query, limit = 50, offset = 0, maxComputation = 1000000, dictionary = 'wikipedia') => {
+  const backend = getBackend();
+  const started = performance.now();
   try {
     const response = await api.get('/search', {
       params: {
@@ -85,9 +90,42 @@ export const searchPatterns = async (query, limit = 50, offset = 0, maxComputati
         max_computation: maxComputation,
       },
     });
-    
-    return response.data;
+
+    const roundTripMs = performance.now() - started;
+    const data = response.data;
+    const timing = data.timing || null;
+    const perf = {
+      backend: backend.id,
+      backendName: backend.name,
+      query,
+      dictionary,
+      offset,
+      roundTripMs,
+      serverMs: timing ? timing.request_ms : null,
+      sessionMs: timing ? timing.session_ms : null,
+      steps: timing ? timing.steps : null,
+      cached: timing ? timing.cached : null,
+      results: data.results?.length ?? 0,
+      limitReached: !!data.computation_limit_reached,
+      error: data.error || null,
+    };
+    recordPerf(perf);
+    return { ...data, perf };
   } catch (error) {
+    recordPerf({
+      backend: backend.id,
+      backendName: backend.name,
+      query,
+      dictionary,
+      offset,
+      roundTripMs: performance.now() - started,
+      serverMs: null,
+      steps: null,
+      cached: null,
+      results: 0,
+      limitReached: false,
+      error: error.response?.data?.detail || error.message || 'request failed',
+    });
     if (error.response?.data?.detail) {
       throw new Error(error.response.data.detail);
     }
@@ -104,32 +142,32 @@ export const searchPatternsStreaming = async function* (query, maxComputation = 
   let offset = 0;
   const limit = 50;
   let hasMore = true;
-  
+
   while (hasMore) {
     try {
       const response = await searchPatterns(query, limit, offset, maxComputation, dictionary);
-      
+
       if (response.error) {
         yield { type: 'error', message: response.error };
         return;
       }
-      
+
       for (const result of response.results) {
         yield { type: 'result', data: result };
       }
-      
+
       if (response.computation_limit_reached) {
         yield { type: 'limit_reached', computation: maxComputation };
         return;
       }
-      
+
       hasMore = response.results.length === limit;
       offset += limit;
-      
+
       if (!hasMore) {
         yield { type: 'done' };
       }
-      
+
     } catch (error) {
       yield { type: 'error', message: error.message };
       return;
@@ -174,4 +212,4 @@ export const checkHealth = async () => {
     console.error('Health check failed:', error);
     throw error;
   }
-}; 
+};

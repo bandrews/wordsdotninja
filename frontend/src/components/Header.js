@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import {
   AppBar,
@@ -15,9 +15,13 @@ import {
 import {
   MenuBook as QuickRefIcon,
   Help as GuideIcon,
+  Settings as SettingsIcon,
 } from '@mui/icons-material';
+import SettingsDialog from './SettingsDialog';
 
 function Header({ onQuickRefClick, dictionaries, selectedDictionary, onDictionaryChange, dictionariesLoading }) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
   return (
     <AppBar position="static" elevation={0} sx={{ bgcolor: 'primary.main' }}>
       <Toolbar variant="dense" sx={{ minHeight: '40px' }}>
@@ -99,11 +103,24 @@ function Header({ onQuickRefClick, dictionaries, selectedDictionary, onDictionar
             onClick={onQuickRefClick}
             aria-label="Toggle quick reference"
             size="small"
+            sx={{ mr: 0.5 }}
           >
             <QuickRefIcon />
           </IconButton>
         </Tooltip>
+
+        <Tooltip title="Settings (backend, timings)">
+          <IconButton
+            color="inherit"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="Settings"
+            size="small"
+          >
+            <SettingsIcon />
+          </IconButton>
+        </Tooltip>
       </Toolbar>
+      <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </AppBar>
   );
 }

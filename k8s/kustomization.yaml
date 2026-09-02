@@ -7,6 +7,7 @@ resources:
   - namespace.yaml
   - middleware.yaml
   - api.yaml
+  - api-legacy.yaml
   - frontend.yaml
   - ingress.yaml
   # Uncomment to deploy discord bot:
@@ -19,6 +20,9 @@ images:
     newTag: latest
   - name: wordsninja/frontend
     newName: andrewsbw/wordsninja-frontend
+    newTag: latest
+  - name: wordsninja/api-legacy
+    newName: andrewsbw/wordsninja-api-legacy
     newTag: latest
   - name: wordsninja/discord-bot
     newName: andrewsbw/wordsninja-discord-bot

@@ -114,6 +114,13 @@ async fn search_returns_ranked_results() {
     assert_eq!(results[0]["rank"], 0);
     assert_eq!(results[2]["rank"], 2);
     assert_eq!(json["total_results"], 3);
+    assert_eq!(json["timing"]["cached"], false);
+    assert!(json["timing"]["steps"].as_u64().unwrap() > 0);
+    assert!(json["timing"]["request_ms"].as_f64().unwrap() >= 0.0);
+    // Second identical request is served from the cached session.
+    let (_, again) = get_json(&app, "/search?q=c_t&dictionary=wikipedia").await;
+    assert_eq!(again["timing"]["cached"], true);
+    assert_eq!(again["timing"]["request_ms"], 0.0);
 }
 
 #[tokio::test]

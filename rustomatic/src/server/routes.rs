@@ -90,6 +90,21 @@ struct SearchResponse {
     limit_reason: Option<String>,
     /// Set only for real failures (e.g. an unparseable expression).
     error: Option<String>,
+    /// Server-side timing, for comparing backends.
+    timing: Timing,
+}
+
+#[derive(Serialize)]
+struct Timing {
+    /// Search work done for this request, in milliseconds (0 when the page
+    /// was served entirely from the cached session).
+    request_ms: f64,
+    /// Total search work spent on this query's session so far.
+    session_ms: f64,
+    /// Search steps performed on the session so far.
+    steps: u64,
+    /// Whether the session already existed before this request.
+    cached: bool,
 }
 
 /// Resolve the request's dictionary and query, returning the session.
@@ -151,8 +166,19 @@ async fn search(
     let (key, session) = resolve(&state, &p.q, &p.dictionary)?;
     let max_steps = p.max_computation.unwrap_or(state.config.max_computation).min(state.config.max_computation);
     let wanted = p.offset.saturating_add(p.limit);
+    let (cached, before_ms) = {
+        let s = session.lock().unwrap();
+        (s.steps > 0 || s.stop.is_some(), s.elapsed.as_secs_f64() * 1000.0)
+    };
     advance(&state, &key, session.clone(), wanted, max_steps, state.time_limit()).await?;
-    let outcome = session.lock().unwrap().outcome(p.offset, p.limit);
+    let (outcome, timing) = {
+        let s = session.lock().unwrap();
+        let session_ms = s.elapsed.as_secs_f64() * 1000.0;
+        (
+            s.outcome(p.offset, p.limit),
+            Timing { request_ms: (session_ms - before_ms).max(0.0), session_ms, steps: s.steps, cached },
+        )
+    };
     let (limit_reached, limit_reason, error) = match outcome.stop {
         Some(Stop::ComputationLimit(n)) => (true, Some(format!("search step budget reached ({} steps)", n)), None),
         // A time or memory cap is a budget too: keep the results found so
@@ -169,6 +195,7 @@ async fn search(
         computation_limit_reached: limit_reached,
         limit_reason,
         error,
+        timing,
     }))
 }
 

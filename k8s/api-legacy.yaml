@@ -1,0 +1,51 @@
+# Legacy Python/C++ API tier, selectable from the frontend's settings menu.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api-legacy
+  namespace: wordsninja
+  labels:
+    app: api-legacy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: api-legacy
+  template:
+    metadata:
+      labels:
+        app: api-legacy
+    spec:
+      containers:
+        - name: api
+          image: wordsninja/api-legacy:latest
+          ports:
+            - containerPort: 8000
+          env:
+            - name: NUTRIMATIC_FIND_EXPR
+              value: /usr/local/bin/find-expr
+            - name: NUTRIMATIC_MAX_COMPUTATION
+              value: "1000000"
+            - name: NUTRIMATIC_CPU_LIMIT
+              value: "30"
+            - name: NUTRIMATIC_MEMORY_LIMIT
+              value: "2147483648"
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "250m"
+            limits:
+              memory: "2Gi"
+              cpu: "2000m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api-legacy
+  namespace: wordsninja
+spec:
+  selector:
+    app: api-legacy
+  ports:
+    - port: 8000
+      targetPort: 8000

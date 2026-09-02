@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Paper,
   Box,
@@ -13,6 +13,7 @@ import {
   ListItemText,
   IconButton,
   Chip,
+  Tooltip,
 } from '@mui/material';
 import {
   ContentCopy as CopyIcon,
@@ -22,9 +23,12 @@ import {
   TableChart as TableIcon,
 } from '@mui/icons-material';
 import InfiniteScroll from 'react-infinite-scroll-component';
+import { getSettings, subscribeSettings, formatMs } from '../services/settings';
 
 function SearchResults({ results, hasMore, loading, onLoadMore, searchStats, selectedDictionary }) {
   const [exportMenuAnchor, setExportMenuAnchor] = useState(null);
+  const [settings, setSettings] = useState(getSettings());
+  useEffect(() => subscribeSettings(setSettings), []);
   const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
 
   // Get frequency level (1-10) using dictionary-specific logarithmic mapping
@@ -138,6 +142,28 @@ function SearchResults({ results, hasMore, loading, onLoadMore, searchStats, sel
     if (level >= 4) return { label: 'Moderate', color: 'info' };
     if (level >= 2) return { label: 'Uncommon', color: 'warning' };
     return { label: 'Rare', color: 'error' };
+  };
+
+  // Timing of the most recent page fetched for this search.
+  const perf = searchStats?.lastPagePerf || searchStats?.perf || null;
+  const perfLabel = (p) => {
+    const name = p.backend === 'rust' ? 'rust' : 'c++';
+    let label = `${name} · ${formatMs(p.roundTripMs)}`;
+    if (p.serverMs !== null && p.serverMs !== undefined) {
+      label += p.cached ? ' · cached' : ` · server ${formatMs(p.serverMs)}`;
+    }
+    return label;
+  };
+  const perfTooltip = (p) => {
+    const parts = [`${p.backendName}: ${formatMs(p.roundTripMs)} round trip (browser-measured)`];
+    if (p.serverMs !== null && p.serverMs !== undefined) {
+      parts.push(p.cached
+        ? 'served from the backend\'s cached session for this query'
+        : `${formatMs(p.serverMs)} of search work on the server`);
+    }
+    if (p.steps) parts.push(`${p.steps.toLocaleString()} search steps so far`);
+    parts.push('Open the settings gear to change backend and see all timings.');
+    return parts.join(' · ');
   };
 
   // Generate group box title with search stats
@@ -311,10 +337,23 @@ function SearchResults({ results, hasMore, loading, onLoadMore, searchStats, sel
         borderBottom: 1,
         borderColor: 'divider'
       }}>
-        <Typography variant="subtitle2" sx={{ fontWeight: 600, fontSize: '0.85rem' }}>
-          {getGroupBoxTitle()}
-        </Typography>
-        
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', minWidth: 0 }}>
+          <Typography variant="subtitle2" sx={{ fontWeight: 600, fontSize: '0.85rem' }}>
+            {getGroupBoxTitle()}
+          </Typography>
+          {settings.showTiming && perf && (
+            <Tooltip title={perfTooltip(perf)}>
+              <Chip
+                size="small"
+                variant="outlined"
+                color={perf.backend === 'rust' ? 'primary' : 'default'}
+                label={perfLabel(perf)}
+                sx={{ height: 20, fontSize: '0.7rem', fontFamily: 'monospace' }}
+              />
+            </Tooltip>
+          )}
+        </Box>
+
         {results.length > 0 && (
           <IconButton
             size="small"

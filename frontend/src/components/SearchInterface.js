@@ -17,6 +17,7 @@ import {
 import { Search as SearchIcon, Refresh as RefreshIcon, CloudOff as CloudOffIcon } from '@mui/icons-material';
 import SearchResults from './SearchResults';
 import { searchPatterns, getDictionaries } from '../services/api';
+import { getSettings, subscribeSettings } from '../services/settings';
 
 // Helper to get/set dictionary preference from localStorage
 const DICT_PREF_KEY = 'nutrimatic-dictionary';
@@ -137,6 +138,8 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
           dictionary: response.dictionary,
           totalResults: response.total_results,
           computationLimitReached: response.computation_limit_reached,
+          limitReason: response.limit_reason,
+          perf: response.perf,
         });
       }
     } catch (err) {
@@ -172,7 +175,7 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
     window.history.pushState({}, '', url);
   };
 
-  const handleSearch = useCallback(async (searchQuery, isNewSearch = true, dictionary = selectedDictionary) => {
+  const handleSearch = useCallback(async (searchQuery, isNewSearch = true, dictionary = selectedDictionary, rerun = false) => {
     if (!searchQuery.trim()) {
       setResults([]);
       setError(null);
@@ -181,14 +184,16 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
       return;
     }
 
-    // Update URL with search parameters
-    if (isNewSearch) {
+    // A rerun (backend switch) starts over without touching history.
+    if (rerun) {
+      isNewSearch = true;
+    } else if (isNewSearch) {
+      // Update URL with search parameters
       updateURL(searchQuery, dictionary);
-    }
-
-    // Notify parent that search was performed
-    if (isNewSearch && onSearchPerformed) {
-      onSearchPerformed();
+      // Notify parent that search was performed
+      if (onSearchPerformed) {
+        onSearchPerformed();
+      }
     }
 
     if (isNewSearch) {
@@ -217,7 +222,12 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
             dictionary: response.dictionary,
             totalResults: response.total_results,
             computationLimitReached: response.computation_limit_reached,
+            limitReason: response.limit_reason,
+            perf: response.perf,
           });
+        } else {
+          // Keep the latest page's timing visible while scrolling.
+          setSearchStats((prev) => (prev ? { ...prev, lastPagePerf: response.perf } : prev));
         }
       }
     } catch (err) {
@@ -227,6 +237,21 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
       setLoading(false);
     }
   }, [results, selectedDictionary, onSearchPerformed]);
+
+  // Backend changed in settings: reload dictionaries from it and re-run the
+  // current search so the timings can be compared side by side.
+  useEffect(() => {
+    let current = getSettings().backend;
+    return subscribeSettings((next) => {
+      if (next.backend === current) return;
+      current = next.backend;
+      loadDictionaries().then(() => {
+        if (query.trim()) {
+          handleSearch(query, false, selectedDictionary, true);
+        }
+      });
+    });
+  }, [query, selectedDictionary, loadDictionaries, handleSearch]);
 
   const loadMore = useCallback(() => {
     if (!loading && hasMore && query.trim()) {
