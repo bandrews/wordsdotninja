@@ -82,7 +82,13 @@ struct SearchResponse {
     dictionary: String,
     results: Vec<Hit>,
     total_results: usize,
+    /// True when the search stopped because of a budget (steps, time or
+    /// memory) rather than because it was exhausted. The results returned
+    /// are still valid, just possibly incomplete.
     computation_limit_reached: bool,
+    /// Which budget stopped the search, when one did.
+    limit_reason: Option<String>,
+    /// Set only for real failures (e.g. an unparseable expression).
     error: Option<String>,
 }
 
@@ -147,11 +153,13 @@ async fn search(
     let wanted = p.offset.saturating_add(p.limit);
     advance(&state, &key, session.clone(), wanted, max_steps, state.time_limit()).await?;
     let outcome = session.lock().unwrap().outcome(p.offset, p.limit);
-    let (limit_reached, error) = match outcome.stop {
-        Some(Stop::ComputationLimit(_)) => (true, None),
-        Some(Stop::ResourceLimit(msg)) => (true, Some(msg)),
-        Some(Stop::Error(msg)) => (false, Some(msg)),
-        Some(Stop::Exhausted) | None => (false, None),
+    let (limit_reached, limit_reason, error) = match outcome.stop {
+        Some(Stop::ComputationLimit(n)) => (true, Some(format!("search step budget reached ({} steps)", n)), None),
+        // A time or memory cap is a budget too: keep the results found so
+        // far rather than turning them into an error.
+        Some(Stop::ResourceLimit(msg)) => (true, Some(msg), None),
+        Some(Stop::Error(msg)) => (false, None, Some(msg)),
+        Some(Stop::Exhausted) | None => (false, None, None),
     };
     Ok(Json(SearchResponse {
         query: key.query,
@@ -159,6 +167,7 @@ async fn search(
         results: outcome.results,
         total_results: outcome.total_so_far,
         computation_limit_reached: limit_reached,
+        limit_reason,
         error,
     }))
 }
@@ -209,7 +218,11 @@ async fn search_stream(
                     let _ = tx.send(serde_json::json!({"type": "limit_reached", "computation": n})).await;
                     break;
                 }
-                Some(Stop::ResourceLimit(msg)) | Some(Stop::Error(msg)) => {
+                Some(Stop::ResourceLimit(msg)) => {
+                    let _ = tx.send(serde_json::json!({"type": "limit_reached", "reason": msg})).await;
+                    break;
+                }
+                Some(Stop::Error(msg)) => {
                     let _ = tx.send(serde_json::json!({"type": "error", "message": msg})).await;
                     break;
                 }

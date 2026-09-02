@@ -167,7 +167,28 @@ async fn computation_limit_is_honoured() {
     let (status, json) = get_json(&app, "/search?q=c_t&max_computation=1").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(json["computation_limit_reached"], true);
+    assert!(json["limit_reason"].as_str().unwrap().contains("step"), "{}", json);
     assert_eq!(json["results"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn memory_cap_stops_the_search_but_keeps_results() {
+    use rustomatic::expr::Limits;
+    use rustomatic::index::Index;
+    use rustomatic::server::{Session, Stop};
+    use std::time::Duration;
+    // An index large enough that a search runs past the first 20k-step
+    // chunk boundary, where the soft limits are checked.
+    let mut w = IndexWriter::new(Vec::new());
+    for i in 0..40_000 {
+        w.next(format!("w{:05} ", i).as_bytes(), 0, 1).unwrap();
+    }
+    let index = Index::from_bytes(w.finish().unwrap()).unwrap();
+    let mut s = Session::new(index, "w#####", &Limits::default());
+    s.advance(1_000_000, 1_000_000, Duration::from_secs(30), 1);
+    assert!(matches!(s.stop, Some(Stop::ResourceLimit(_))), "{:?}", s.stop);
+    assert!(!s.results.is_empty());
+    assert!(s.results.len() < 40_000);
 }
 
 #[tokio::test]
