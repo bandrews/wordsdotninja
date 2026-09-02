@@ -883,3 +883,30 @@ The slash command conversion significantly improves the Discord bot's usability 
 - Moved all encoding mappings and functions from `bot.py` to `encodings.py`.
 - Updated `bot.py` to import and use the new encoding module.
 - All encoding schemes use proper Wikipedia-sourced canonical mappings. 
+## 2026-09-02 - Rustomatic: Rust port of Nutrimatic with built-in API
+
+- Ported `nutrimatic/source/` to Rust in a new `rustomatic/` crate, following
+  TDD (about 80 unit/integration tests). The C++ source is kept as reference.
+- Index reader/writer/walker reproduce the on-disk format byte for byte;
+  `make-index`, `merge-indexes`, `dump-index`, `explore-index` and
+  `remove-markup` were verified identical against the C++ binaries.
+- Replaced OpenFST with an in-crate NFA/DFA library (subset construction,
+  Hopcroft minimization, product intersection, equivalence).
+- Anagrams are built directly over "remaining multiset" states instead of
+  intersecting n+1 automata; optional parts use an antichain representation
+  to avoid enumerating skip subsets. Semantics are exact; the C++ accepted
+  some non-rearrangements for overlapping multi-letter parts (documented).
+- Side-by-side benchmark against a native C++ build (`scripts/bench.sh`):
+  within ~30% either way. Rust is ahead on small/complete queries and
+  anagram compilation, 10-30% behind on long step-budgeted searches (heap
+  bound). An earlier note that the C++ "could not finish"
+  `<abcdefghijklmnop>` was wrong: that was an unbounded search timed through
+  Docker's slow bind mount, not the automaton construction.
+- Search driver replicates libstdc++'s priority_queue tie ordering and
+  `%.8g` score formatting, so `find-expr` output diffs clean against the
+  C++ across 30+ queries on both indexes (`rustomatic/scripts/difftest.sh`).
+- `rustomatic serve` replaces the Python FastAPI tier: same endpoints and
+  JSON (frontend, Discord bot and MCP unchanged), indexes mmapped once,
+  resumable search sessions for paging, and step/time/memory/concurrency
+  limits. docker-compose and k8s now build/deploy the Rust image; the
+  Python API remains available under the `legacy` compose profile.

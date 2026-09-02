@@ -11,7 +11,12 @@ wordsdotninja/
 │   ├── Dockerfile       # Multi-purpose build/runtime image
 │   ├── conanfile.py     # C++ package manager config
 │   └── mise.toml        # Build tool version management
-├── api/                 # Python FastAPI backend
+├── rustomatic/          # Rust port of Nutrimatic with the REST API built in (current backend)
+│   ├── Dockerfile       # Self-contained API image (builds Rust, downloads indexes)
+│   ├── src/             # index format, automata, query compiler, search, server, CLI
+│   ├── scripts/         # differential tests against the C++ tools
+│   └── README.md        # details, API notes, performance
+├── api/                 # Legacy Python FastAPI backend wrapping the C++ find-expr
 │   ├── Dockerfile       # Self-contained API image (builds C++, downloads indexes)
 │   ├── main.py          # REST API implementation
 │   └── requirements.txt
@@ -308,6 +313,26 @@ kubectl apply -f k8s/ingress.yaml
 # Optional: Discord bot (update secret first)
 kubectl apply -f k8s/discord-bot.yaml
 ```
+
+## Rustomatic (Rust backend)
+
+The API is now served by [rustomatic](rustomatic/README.md), a Rust port of
+Nutrimatic that keeps the query language and index format and answers
+typical queries in milliseconds by holding the memory-mapped indexes in one
+long-lived process instead of spawning `find-expr` per request. Search
+performance is on par with the C++ tools (see the rustomatic README for
+side-by-side numbers).
+
+```bash
+cd rustomatic
+cargo build --release
+./target/release/rustomatic find-expr ../data/wikipedia.index '<listen>' | head
+./target/release/rustomatic serve --data-dir ../data --listen 127.0.0.1:8000
+```
+
+The C++ source in `nutrimatic/` is kept as the reference implementation, and
+`rustomatic/scripts/difftest.sh` diffs the two implementations' output.
+The old Python API can still be run with `docker compose --profile legacy up api-python`.
 
 ## Building Nutrimatic Tools
 

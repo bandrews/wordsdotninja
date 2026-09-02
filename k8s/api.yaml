@@ -21,14 +21,18 @@ spec:
           ports:
             - containerPort: 8000
           env:
-            - name: NUTRIMATIC_FIND_EXPR
-              value: /usr/local/bin/find-expr
+            - name: RUSTOMATIC_DATA_DIR
+              value: /data
             - name: NUTRIMATIC_MAX_COMPUTATION
               value: "1000000"
             - name: NUTRIMATIC_CPU_LIMIT
               value: "30"
-            - name: NUTRIMATIC_MEMORY_LIMIT
-              value: "2147483648"
+            - name: RUSTOMATIC_CONCURRENCY
+              value: "2"
+            - name: RUSTOMATIC_MAX_SEARCH_MEMORY
+              value: "536870912"
+            - name: RUSTOMATIC_MAX_CACHE_MEMORY
+              value: "805306368"
           resources:
             requests:
               memory: "512Mi"

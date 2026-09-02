@@ -1,0 +1,29 @@
+# One expression per line; used by difftest.sh.
+# Known, intentional divergence (not listed): ambiguous multi-letter anagram
+# parts such as <(ab)(b)(a)>, where the C++ accepts non-rearrangements.
+<listen>
+puzz*
+_a_e_
+c_t
+"the ___ of the ____"
+<thequickbrown>&_*x_*
+<eelqsuuu>
+[aeiou]{3}
+C*V
+"CVC"
+<apple>
+a_*&_*z
+(cat|dog)s?
+q[^u]*
+"<tacos>"
+#{2}
+A{9}
+"_ _ _"
+<abcdefghij>
+<aaaaaaaa>
+-
+"a-b"
+[a-c]{3}&_*b_*
+"([^aeiou]+)(V)+"
+""
+"x"

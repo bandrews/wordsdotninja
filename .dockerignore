@@ -1,0 +1,8 @@
+# Keep the build context small: none of the Dockerfiles copy these.
+.git/
+data/
+frontend/node_modules/
+frontend/build/
+rustomatic/target/
+nutrimatic/build/
+**/__pycache__/

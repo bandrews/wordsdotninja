@@ -1,0 +1,234 @@
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Json, Response};
+use axum::routing::get;
+use axum::Router;
+use futures::stream::Stream;
+use serde::{Deserialize, Serialize};
+
+use super::session::{Hit, Session, SessionKey, Stop};
+use super::{AppState, DictionaryInfo};
+
+pub fn router() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/health", get(health))
+        .route("/dictionaries", get(dictionaries))
+        .route("/search", get(search))
+        .route("/search/stream", get(search_stream))
+}
+
+/// An error response in FastAPI's `{"detail": "..."}` shape.
+pub struct ApiError(pub StatusCode, pub String);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.0, Json(serde_json::json!({ "detail": self.1 }))).into_response()
+    }
+}
+
+async fn health(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let dicts: BTreeMap<&str, bool> =
+        state.dictionaries.iter().map(|d| (d.info.id.as_str(), d.index.is_some())).collect();
+    Json(serde_json::json!({
+        "status": "healthy",
+        "engine": "rustomatic",
+        "version": env!("CARGO_PKG_VERSION"),
+        // Kept for clients that checked the old field names.
+        "find_expr_binary": "builtin",
+        "binary_exists": true,
+        "dictionaries": dicts,
+        "sessions_cached": state.sessions.len(),
+    }))
+}
+
+#[derive(Serialize)]
+struct DictionariesResponse {
+    dictionaries: Vec<DictionaryInfo>,
+}
+
+async fn dictionaries(State(state): State<Arc<AppState>>) -> Json<DictionariesResponse> {
+    Json(DictionariesResponse { dictionaries: state.dictionaries.iter().map(|d| d.info.clone()).collect() })
+}
+
+#[derive(Deserialize)]
+pub struct SearchParams {
+    q: String,
+    #[serde(default = "default_dictionary")]
+    dictionary: String,
+    #[serde(default = "default_limit")]
+    limit: usize,
+    #[serde(default)]
+    offset: usize,
+    max_computation: Option<u64>,
+}
+
+fn default_dictionary() -> String {
+    "wikipedia".into()
+}
+
+fn default_limit() -> usize {
+    100
+}
+
+#[derive(Serialize)]
+struct SearchResponse {
+    query: String,
+    dictionary: String,
+    results: Vec<Hit>,
+    total_results: usize,
+    computation_limit_reached: bool,
+    error: Option<String>,
+}
+
+/// Resolve the request's dictionary and query, returning the session.
+fn resolve(state: &Arc<AppState>, q: &str, dictionary: &str) -> Result<(SessionKey, Arc<Mutex<Session>>), ApiError> {
+    let query = q.trim();
+    if query.is_empty() {
+        return Err(ApiError(StatusCode::BAD_REQUEST, "Query cannot be empty".into()));
+    }
+    let dict = state
+        .dictionary(dictionary)
+        .ok_or_else(|| ApiError(StatusCode::BAD_REQUEST, format!("Unknown dictionary: {}", dictionary)))?;
+    let index = dict
+        .index
+        .clone()
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("Dictionary file not found: {}", dict.info.name)))?;
+    let key = SessionKey { dictionary: dictionary.to_string(), query: query.to_string() };
+    let limits = state.limits.clone();
+    let session = state.sessions.get_or_create(key.clone(), || Session::new(index, query, &limits));
+    Ok((key, session))
+}
+
+/// Advance `session` on the blocking pool (under the concurrency limit).
+async fn advance(
+    state: &Arc<AppState>,
+    key: &SessionKey,
+    session: Arc<Mutex<Session>>,
+    wanted: usize,
+    max_steps: u64,
+    time_limit: Duration,
+) -> Result<(), ApiError> {
+    let permit = state
+        .semaphore
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "server shutting down".into()))?;
+    let max_memory = state.config.max_search_memory;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let mut s = session.lock().unwrap();
+        s.advance(wanted, max_steps, time_limit, max_memory);
+    })
+    .await
+    .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("search task failed: {}", e)))?;
+    state.sessions.enforce_memory(key);
+    Ok(())
+}
+
+async fn search(
+    State(state): State<Arc<AppState>>,
+    Query(p): Query<SearchParams>,
+) -> Result<Json<SearchResponse>, ApiError> {
+    if p.limit < 1 || p.limit > state.config.max_page {
+        return Err(ApiError(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("limit must be between 1 and {}", state.config.max_page),
+        ));
+    }
+    let (key, session) = resolve(&state, &p.q, &p.dictionary)?;
+    let max_steps = p.max_computation.unwrap_or(state.config.max_computation).min(state.config.max_computation);
+    let wanted = p.offset.saturating_add(p.limit);
+    advance(&state, &key, session.clone(), wanted, max_steps, state.time_limit()).await?;
+    let outcome = session.lock().unwrap().outcome(p.offset, p.limit);
+    let (limit_reached, error) = match outcome.stop {
+        Some(Stop::ComputationLimit(_)) => (true, None),
+        Some(Stop::ResourceLimit(msg)) => (true, Some(msg)),
+        Some(Stop::Error(msg)) => (false, Some(msg)),
+        Some(Stop::Exhausted) | None => (false, None),
+    };
+    Ok(Json(SearchResponse {
+        query: key.query,
+        dictionary: p.dictionary,
+        results: outcome.results,
+        total_results: outcome.total_so_far,
+        computation_limit_reached: limit_reached,
+        error,
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct StreamParams {
+    q: String,
+    #[serde(default = "default_dictionary")]
+    dictionary: String,
+    max_computation: Option<u64>,
+}
+
+/// Server-sent events: one JSON object per event, `{"type": ...}` with
+/// `result`, `limit_reached`, `error` and `done` variants.
+async fn search_stream(
+    State(state): State<Arc<AppState>>,
+    Query(p): Query<StreamParams>,
+) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
+    let (key, session) = resolve(&state, &p.q, &p.dictionary)?;
+    let max_steps = p.max_computation.unwrap_or(state.config.max_computation).min(state.config.max_computation);
+    let (tx, rx) = tokio::sync::mpsc::channel::<serde_json::Value>(64);
+    let state2 = state.clone();
+    tokio::spawn(async move {
+        let mut sent = 0usize;
+        let deadline = tokio::time::Instant::now() + state2.time_limit();
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                let _ = tx
+                    .send(serde_json::json!({"type": "error", "message": "Query timed out (too much CPU time)"}))
+                    .await;
+                break;
+            }
+            // Fetch results in batches of 50.
+            if advance(&state2, &key, session.clone(), sent + 50, max_steps, remaining).await.is_err() {
+                let _ = tx.send(serde_json::json!({"type": "error", "message": "search task failed"})).await;
+                break;
+            }
+            let outcome = session.lock().unwrap().outcome(sent, 50);
+            for hit in &outcome.results {
+                if tx.send(serde_json::json!({"type": "result", "data": hit})).await.is_err() {
+                    return;
+                }
+            }
+            sent += outcome.results.len();
+            match outcome.stop {
+                Some(Stop::ComputationLimit(n)) => {
+                    let _ = tx.send(serde_json::json!({"type": "limit_reached", "computation": n})).await;
+                    break;
+                }
+                Some(Stop::ResourceLimit(msg)) | Some(Stop::Error(msg)) => {
+                    let _ = tx.send(serde_json::json!({"type": "error", "message": msg})).await;
+                    break;
+                }
+                Some(Stop::Exhausted) => break,
+                None => {
+                    if outcome.results.is_empty() {
+                        // No progress and no stop: should not happen, but
+                        // avoid spinning forever.
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = tx.send(serde_json::json!({"type": "done"})).await;
+    });
+    let stream = futures::stream::unfold(rx, |mut rx| async move {
+        let value = rx.recv().await?;
+        let event = Event::default().data(value.to_string());
+        Some((Ok::<Event, Infallible>(event), rx))
+    });
+    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}

@@ -11,8 +11,30 @@ services:
     profiles:
       - tools  # Only build when explicitly requested
 
-  # Backend API service (self-contained with binaries and indexes)
+  # Backend API service: rustomatic (Rust port of Nutrimatic with the API
+  # built in). Self-contained: binary + indexes.
   api:
+    build:
+      context: .
+      dockerfile: rustomatic/Dockerfile
+    restart: unless-stopped
+    environment:
+      - NUTRIMATIC_MAX_COMPUTATION=1000000
+      - NUTRIMATIC_CPU_LIMIT=30
+      - RUSTOMATIC_CONCURRENCY=4
+      - RUSTOMATIC_MAX_CACHE_MEMORY=1073741824
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - nutrimatic
+
+  # Legacy Python API wrapping the C++ find-expr (kept for reference).
+  # Run with: docker compose --profile legacy up api-python
+  api-python:
     build:
       context: .
       dockerfile: api/Dockerfile
@@ -22,12 +44,8 @@ services:
       - NUTRIMATIC_MAX_COMPUTATION=1000000
       - NUTRIMATIC_CPU_LIMIT=30
       - NUTRIMATIC_MEMORY_LIMIT=2147483648
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 30s
+    profiles:
+      - legacy
     networks:
       - nutrimatic
 

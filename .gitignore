@@ -13,6 +13,7 @@ bin/
 # Build artifacts
 build/
 nutrimatic/build/
+rustomatic/target/
 
 # Python
 __pycache__/
