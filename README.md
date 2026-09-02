@@ -46,7 +46,7 @@ Pre-built images are available on Docker Hub (linux/amd64):
 
 | Image | Description |
 |-------|-------------|
-| `andrewsbw/wordsninja-api:latest` | REST API with compiled binaries and indexes |
+| `andrewsbw/wordsninja-api:latest` | REST API (rustomatic) with indexes; also carries the CLI tools |
 | `andrewsbw/wordsninja-frontend:latest` | React web UI served by nginx |
 | `andrewsbw/wordsninja-discord-bot:latest` | Discord bot integration |
 
@@ -292,7 +292,7 @@ The API supports CORS from any origin, so you can call it directly from browser 
 
 ```bash
 # Build images (use buildx for cross-platform)
-docker buildx build --platform linux/amd64 -t andrewsbw/wordsninja-api:latest -f api/Dockerfile --push .
+docker buildx build --platform linux/amd64 -t andrewsbw/wordsninja-api:latest -f rustomatic/Dockerfile --push .
 docker buildx build --platform linux/amd64 -t andrewsbw/wordsninja-frontend:latest frontend/ --push
 docker buildx build --platform linux/amd64 -t andrewsbw/wordsninja-discord-bot:latest discord-bot/ --push
 ```
