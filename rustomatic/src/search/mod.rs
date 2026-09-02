@@ -10,11 +10,12 @@
 mod driver;
 mod filter;
 mod format;
-mod heap;
+mod radix;
 
 pub use driver::{SearchDriver, SearchResult};
 pub use filter::{AnagramFilter, ExprFilter, PhoneFilter, SearchFilter};
 pub use format::format_g8;
+pub use radix::RadixHeap;
 
 /// The restart penalty used by all the original Nutrimatic tools.
 pub const DEFAULT_RESTART: f64 = 1e-6;

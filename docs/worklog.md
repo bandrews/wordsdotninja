@@ -896,12 +896,19 @@ The slash command conversion significantly improves the Discord bot's usability 
   intersecting n+1 automata; optional parts use an antichain representation
   to avoid enumerating skip subsets. Semantics are exact; the C++ accepted
   some non-rearrangements for overlapping multi-letter parts (documented).
-- Side-by-side benchmark against a native C++ build (`scripts/bench.sh`):
-  within ~30% either way. Rust is ahead on small/complete queries and
-  anagram compilation, 10-30% behind on long step-budgeted searches (heap
-  bound). An earlier note that the C++ "could not finish"
-  `<abcdefghijklmnop>` was wrong: that was an unbounded search timed through
-  Docker's slow bind mount, not the automaton construction.
+- Side-by-side benchmark against a native C++ build (`scripts/bench.sh`).
+  An earlier note that the C++ "could not finish" `<abcdefghijklmnop>` was
+  wrong: that was an unbounded search timed through Docker's slow bind
+  mount, not the automaton construction. Initially the two were within
+  ~30% of each other either way.
+- Performance pass: the search queue is now a radix heap (the search is
+  monotone, so pops/pushes are amortized O(1) with sequential access),
+  the trie decoder skips children the filter rejects and caches the root,
+  minimization uses Valmari-Lehtinen partition refinement, and the anagram
+  construction avoids hashing. Result: searches 2-5x faster and expression
+  compilation 2-4x faster than the C++ across the benchmark; results with
+  equal scores may now be listed in a different order (documented; the
+  differential test canonicalises ties).
 - Search driver replicates libstdc++'s priority_queue tie ordering and
   `%.8g` score formatting, so `find-expr` output diffs clean against the
   C++ across 30+ queries on both indexes (`rustomatic/scripts/difftest.sh`).

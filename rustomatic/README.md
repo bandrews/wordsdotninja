@@ -5,9 +5,9 @@ engine behind Words.ninja, with the HTTP API built in.
 
 It reads the **same `.index` files** as the C++ tools (no regeneration
 needed), accepts the **same query language**, and produces the **same
-output** — differential tests diff complete result lists against the
-original binaries byte for byte, tie ordering included. The one deliberate
-semantic change is noted under *Differences from Nutrimatic*.
+results** — differential tests compare complete result lists and scores
+against the original binaries. (Results that share a score may be listed
+in a different order; see *Differences from Nutrimatic*.)
 
 ```
 rustomatic/
@@ -109,10 +109,15 @@ honoured. Run `rustomatic serve --help` for the full list.
   against the C++ tool on sample input, but exotic wiki markup could differ
   slightly. It only matters when rebuilding an index from a Wikipedia dump.
 
+* **Ties are ordered differently.** The search uses a radix heap (see
+  *Performance*) instead of a binary heap, so results with exactly equal
+  scores can appear in a different order than the C++ prints them. The set
+  of results and every score are identical.
+
 Everything else — query grammar, implicit spaces outside quotes, restart
-penalties, result ordering, `%.8g` score formatting, index encoding,
-`make-index` windowing, `merge-indexes` frequency cutoffs — is reproduced
-exactly, including the heap tie-breaking of libstdc++'s `priority_queue`.
+penalties, decreasing-score ordering, `%.8g` score formatting, index
+encoding, `make-index` windowing, `merge-indexes` frequency cutoffs — is
+reproduced exactly.
 
 ## Performance
 
@@ -121,31 +126,40 @@ Apple clang `-O3` and Homebrew OpenFST 1.8.4), warm page cache, best of
 three runs; `scripts/bench-inner.sh` reproduces the table. "steps" rows
 apply the API's 1M-step budget through the `# N` progress lines.
 
-| Query (Wikipedia unless noted) | Measured | C++ find-expr | rustomatic |
-|-------------------------------|----------|--------------:|-----------:|
-| `<listen>` | all 20,325 results | 0.24 s | 0.18 s |
-| `_a_e_` | first 100,000 | 0.37 s | 0.35 s |
-| `"the ___ of the ____"` | first 20,000 | 0.66 s | 0.64 s |
-| `A{9}` | first 20,000 | 0.58 s | 0.74 s |
-| `<eelqsuuu>` | first 5,000 | 0.20 s | 0.19 s |
-| `_a_e_` (12dicts) | all 215,980 | 0.45 s | 0.38 s |
-| `<thequickbrown>` | 1M steps | 1.03 s | 1.22 s |
-| `<abcdefghijklmnop>` | 1M steps | 1.07 s | 1.33 s |
-| 13 optional 4-letter parts `& _{24}` | 1M steps | 1.43 s | 2.15 s |
-| `<abcdefghijklmn>&zzzz` (12dicts) | compile only | 0.115 s | 0.094 s |
-| `<(cs)(dy)(er)(i)(mo)(n)(th)(__?)>&zzzz` (12dicts) | compile only | 0.127 s | 0.041 s |
+| Query (Wikipedia unless noted) | Measured | C++ find-expr | rustomatic | speedup |
+|-------------------------------|----------|--------------:|-----------:|--------:|
+| `<listen>` | all 20,325 results | 0.25 s | 0.07 s | 3.4x |
+| `_a_e_` | first 100,000 | 0.38 s | 0.15 s | 2.5x |
+| `"the ___ of the ____"` | first 20,000 | 0.56 s | 0.17 s | 3.3x |
+| `A{9}` | first 20,000 | 0.53 s | 0.22 s | 2.5x |
+| `<eelqsuuu>` | first 5,000 | 0.17 s | 0.06 s | 2.6x |
+| `_a_e_` (12dicts) | all 215,980 | 0.38 s | 0.21 s | 1.8x |
+| `a_*&_*z` (12dicts) | first 300 | 5.62 s | 1.08 s | 5.2x |
+| `<thequickbrown>` | 1M steps | 0.81 s | 0.25 s | 3.3x |
+| `<abcdefghijklmnop>` | 1M steps | 0.74 s | 0.40 s | 1.8x |
+| 13 optional 4-letter parts `& _{24}` | 1M steps | 0.94 s | 0.55 s | 1.7x |
+| `<abcdefghijklmn>&zzzz` (12dicts) | compile only | 0.073 s | 0.029 s | 2.5x |
+| `<(cs)(dy)(er)(i)(mo)(n)(th)(__?)>&zzzz` (12dicts) | compile only | 0.079 s | 0.018 s | 4.4x |
 
-In short: the two are within about 30% of each other either way.
-Rustomatic is ahead on small and complete-result queries and on anagram
-compilation, and 10-30% behind on long step-budgeted searches, whose cost
-is dominated by a large, cache-hostile priority queue (the C++ has the
-same structure). The many-optional-parts anagram is the weakest case,
-about 1.7x slower to compile.
+Where the speed comes from:
 
-The practical win for Words.ninja is at the API level rather than in the
-search loop: no process spawn and no fresh mmap per request, and paging
-that resumes a cached session. Through the API, `<listen>` returns its
-first page in about 50 ms and the next page in under 20 ms.
+* **A radix heap instead of a binary heap.** The best-first search is
+  monotone: nothing pushed ever scores higher than what was just popped
+  (a child's count is at most its parent's; restarts only scale down). A
+  radix heap turns that into amortized O(1) pushes and pops with sequential
+  memory access, where the binary heap's sift touched O(log n) random cache
+  lines per pop. This alone made the search loop 3-5x faster.
+* **Decode only accepted children.** The trie decoder skips the count and
+  offset bytes of children the filter rejects, and the root's children (hit
+  by every restart) are decoded once.
+* **Faster automata.** Anagrams are built by a direct subset construction
+  over remaining multisets, and minimization uses Valmari-Lehtinen
+  partition refinement on the partial transition function.
+
+Through the API the gains compound with the architectural ones: no process
+spawn or fresh mmap per request, and paging that resumes a cached session.
+`<listen>` returns its first page in about 50 ms and the next page in under
+20 ms.
 
 ## Differential testing
 

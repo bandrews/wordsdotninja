@@ -4,7 +4,7 @@ use std::sync::Arc;
 use crate::index::{Choice, Index, Node};
 
 use super::filter::SearchFilter;
-use super::heap::{Less, StdHeap};
+use super::radix::{score_key, RadixHeap};
 
 /// One search hit: the matched text (including any trailing space) and its
 /// score (frequency, scaled down by restart penalties).
@@ -14,8 +14,8 @@ pub struct SearchResult<'a> {
     pub score: f64,
 }
 
-/// A queue entry: 40 bytes, like the C++ `Next`, to keep the (large,
-/// cache-hostile) heap as compact as possible.
+/// A queue entry: one trie edge (`ch` leading to `node`) together with the
+/// filter state reached by taking it.
 #[derive(Clone, Copy)]
 struct Next {
     scale: f64,
@@ -32,21 +32,10 @@ impl Next {
         Next { scale, count: choice.count, node: choice.next, state, crumb, ch: choice.ch }
     }
 
+    /// The score: `count * scale`, as in the C++ driver.
     #[inline]
     fn key(&self) -> f64 {
         (self.count as f64) * self.scale
-    }
-}
-
-/// Zero-sized comparator so the heap's comparison inlines. The priority is
-/// `count * scale`, computed per comparison exactly as the C++ does.
-#[derive(Clone, Copy, Default)]
-struct ByKey;
-
-impl Less<Next> for ByKey {
-    #[inline(always)]
-    fn less(&self, a: &Next, b: &Next) -> bool {
-        a.key() < b.key()
     }
 }
 
@@ -61,13 +50,22 @@ struct Crumb {
 /// The best-first search driver. Create one per query and call
 /// [`SearchDriver::next`] repeatedly; results arrive in decreasing score
 /// order.
+///
+/// The queue is a radix heap: every entry pushed scores no higher than the
+/// entry just popped (a child's count never exceeds its parent's and
+/// restarts only scale down), which the radix heap exploits for amortized
+/// O(1) operations. Entries with equal scores may pop in a different order
+/// than the C++ binary-heap implementation, but the same results with the
+/// same scores are produced in decreasing-score order.
 pub struct SearchDriver<F: SearchFilter> {
     index: Arc<Index>,
     filter: F,
     restart: f64,
-    nexts: StdHeap<Next, ByKey>,
+    nexts: RadixHeap<Next>,
     crumbs: Vec<Crumb>,
     tmp: Vec<Choice>,
+    /// The root's decoded children: restarts re-expand the root constantly.
+    root_children: Vec<Choice>,
     seen: HashSet<Vec<u8>>,
     steps: u64,
     done: bool,
@@ -79,13 +77,11 @@ impl<F: SearchFilter> SearchDriver<F> {
     /// `restart` is the penalty factor applied when the search jumps back
     /// to the root after a space (0 disables restarts).
     pub fn new(index: Arc<Index>, filter: F, restart: f64) -> SearchDriver<F> {
-        let mut nexts = StdHeap::new(ByKey);
-        nexts.push(Next::new(
-            NO_CRUMB,
-            1.0,
-            Choice { ch: 0, count: index.total(), next: index.root() },
-            filter.start(),
-        ));
+        let mut nexts = RadixHeap::new();
+        let seed = Next::new(NO_CRUMB, 1.0, Choice { ch: 0, count: index.total(), next: index.root() }, filter.start());
+        nexts.push(score_key(seed.key()), seed);
+        let mut root_children = Vec::new();
+        index.children(index.root(), index.total(), &mut root_children).expect("corrupt index");
         SearchDriver {
             index,
             filter,
@@ -93,6 +89,7 @@ impl<F: SearchFilter> SearchDriver<F> {
             nexts,
             crumbs: Vec::new(),
             tmp: Vec::new(),
+            root_children,
             seen: HashSet::new(),
             steps: 0,
             done: false,
@@ -121,8 +118,7 @@ impl<F: SearchFilter> SearchDriver<F> {
 
     /// Approximate heap memory in use, in bytes.
     pub fn memory_bytes(&self) -> usize {
-        debug_assert_eq!(std::mem::size_of::<Next>(), 40);
-        self.nexts.len() * std::mem::size_of::<Next>()
+        self.nexts.memory_bytes()
             + self.crumbs.len() * std::mem::size_of::<Crumb>()
             + self.seen.iter().map(|s| s.len() + 32).sum::<usize>()
     }
@@ -158,7 +154,7 @@ impl<F: SearchFilter> SearchDriver<F> {
 
     fn step(&mut self) -> Step {
         let next = match self.nexts.pop() {
-            Some(n) => n,
+            Some((_, n)) => n,
             None => {
                 self.done = true;
                 return Step::Exhausted;
@@ -166,19 +162,26 @@ impl<F: SearchFilter> SearchDriver<F> {
         };
         self.steps += 1;
 
+        // Expand: decode only the children the filter accepts.
         let new_crumb = self.crumbs.len() as u32;
+        let filter = &self.filter;
+        let state = next.state;
         self.tmp.clear();
-        // A corrupt index is a fatal condition, as in the C++ tools.
-        self.index.children(next.node, next.count, &mut self.tmp).expect("corrupt index");
-        for i in 0..self.tmp.len() {
-            let choice = self.tmp[i];
-            debug_assert!(choice.count > 0);
-            if let Some(state) = self.filter.transition(next.state, choice.ch) {
-                if self.crumbs.len() as u32 == new_crumb {
-                    self.crumbs.push(Crumb { parent: next.crumb, ch: next.ch });
-                }
-                self.nexts.push(Next::new(new_crumb, next.scale, choice, state));
-            }
+        if next.node == self.index.root() {
+            self.tmp.extend(self.root_children.iter().filter(|c| filter.transition(state, c.ch).is_some()));
+        } else {
+            // A corrupt index is a fatal condition, as in the C++ tools.
+            self.index
+                .children_if(next.node, next.count, |ch| filter.transition(state, ch).is_some(), &mut self.tmp)
+                .expect("corrupt index");
+        }
+        if !self.tmp.is_empty() {
+            self.crumbs.push(Crumb { parent: next.crumb, ch: next.ch });
+        }
+        for &choice in &self.tmp {
+            let st = filter.transition(state, choice.ch).expect("accepted above");
+            let entry = Next::new(new_crumb, next.scale, choice, st);
+            self.nexts.push(score_key(entry.key()), entry);
         }
 
         if next.crumb != NO_CRUMB && self.filter.is_accepting(next.state) {
@@ -210,12 +213,13 @@ impl<F: SearchFilter> SearchDriver<F> {
 
         if self.restart > 0.0 && next.ch == b' ' && next.node != self.index.root() {
             let total = self.index.total();
-            self.nexts.push(Next::new(
+            let entry = Next::new(
                 next.crumb,
                 next.scale * next.count as f64 / total as f64 * self.restart,
                 Choice { ch: next.ch, count: total, next: self.index.root() },
                 next.state,
-            ));
+            );
+            self.nexts.push(score_key(entry.key()), entry);
         }
 
         Step::Continue

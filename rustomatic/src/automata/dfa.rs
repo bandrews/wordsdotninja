@@ -279,163 +279,116 @@ impl Dfa {
         Dfa { start: renumber[self.start as usize], accepting, next }
     }
 
-    /// Hopcroft minimization.
+    /// DFA minimization (Valmari & Lehtinen, "Fast brief practical DFA
+    /// minimization", 2012): partition refinement over both states and
+    /// transitions, working directly on the partial transition function.
+    /// The automaton must be pruned (it always is here).
     pub fn minimized(self) -> Dfa {
         let n = self.num_states();
         if n <= 1 {
             return self;
         }
-        // Work with an explicit sink state so every transition is total.
-        let sink = n as u32;
-        let total = n + 1;
-        let delta = |q: usize, c: usize| -> u32 {
-            if q == n {
-                sink
-            } else {
+        // Transitions: tail, label, head.
+        let mut tail: Vec<u32> = Vec::new();
+        let mut label: Vec<u8> = Vec::new();
+        let mut head: Vec<u32> = Vec::new();
+        for q in 0..n {
+            for c in 0..ALPHABET {
                 let t = self.next[q * ALPHABET + c];
-                if t == DEAD {
-                    sink
-                } else {
-                    t
+                if t != DEAD {
+                    tail.push(q as u32);
+                    label.push(c as u8);
+                    head.push(t);
                 }
-            }
-        };
-
-        // Reverse transitions per symbol in CSR form.
-        let mut rev_off: Vec<Vec<u32>> = vec![vec![0; total + 1]; ALPHABET];
-        let mut rev: Vec<Vec<u32>> = vec![Vec::new(); ALPHABET];
-        for c in 0..ALPHABET {
-            let off = &mut rev_off[c];
-            for q in 0..total {
-                off[delta(q, c) as usize + 1] += 1;
-            }
-            for i in 0..total {
-                off[i + 1] += off[i];
-            }
-            let mut fill = off.clone();
-            let list = &mut rev[c];
-            list.resize(total, 0);
-            for q in 0..total {
-                let t = delta(q, c) as usize;
-                list[fill[t] as usize] = q as u32;
-                fill[t] += 1;
             }
         }
+        let m = tail.len();
 
-        // Partition: states are permuted in `elems`; each block is a range.
-        let mut elems: Vec<u32> = Vec::with_capacity(total);
-        let mut pos: Vec<u32> = vec![0; total];
-        let mut block: Vec<u32> = vec![0; total];
-        let mut blocks: Vec<(usize, usize)> = Vec::new();
-        {
-            let acc: Vec<u32> = (0..n as u32).filter(|&q| self.accepting[q as usize]).collect();
-            let non: Vec<u32> = (0..total as u32).filter(|&q| q == sink || !self.accepting[q as usize]).collect();
-            for group in [acc, non] {
-                if group.is_empty() {
-                    continue;
-                }
-                let start = elems.len();
-                for &q in &group {
-                    block[q as usize] = blocks.len() as u32;
-                    pos[q as usize] = elems.len() as u32;
-                    elems.push(q);
-                }
-                blocks.push((start, elems.len()));
+        // Incoming transitions of each state, in CSR form.
+        let mut in_off: Vec<u32> = vec![0; n + 1];
+        for &h in &head {
+            in_off[h as usize + 1] += 1;
+        }
+        for i in 0..n {
+            in_off[i + 1] += in_off[i];
+        }
+        let mut fill = in_off.clone();
+        let mut incoming: Vec<u32> = vec![0; m];
+        for (t, &h) in head.iter().enumerate() {
+            incoming[fill[h as usize] as usize] = t as u32;
+            fill[h as usize] += 1;
+        }
+
+        let mut blocks = Refinement::new(n);
+        let mut cords = Refinement::new(m);
+
+        // Split states by acceptance.
+        for q in 0..n {
+            if self.accepting[q] {
+                blocks.mark(q as u32);
             }
         }
-        // Hopcroft: seed the worklist with the smaller of the two initial
-        // blocks; the larger one is refined implicitly.
-        let seed = if blocks.len() == 1 || blocks[0].1 - blocks[0].0 <= blocks[1].1 - blocks[1].0 { 0 } else { 1 };
-        let mut worklist: Vec<u32> = vec![seed as u32];
-        let mut in_work: Vec<bool> = (0..blocks.len()).map(|b| b == seed).collect();
-        let mut marked: Vec<u32> = vec![0; blocks.len()];
-        let mut touched: Vec<u32> = Vec::new();
-        let mut a_states: Vec<u32> = Vec::new();
+        blocks.split();
 
-        while let Some(a) = worklist.pop() {
-            in_work[a as usize] = false;
-            let (s, e) = blocks[a as usize];
-            a_states.clear();
-            a_states.extend_from_slice(&elems[s..e]);
-            for c in 0..ALPHABET {
-                touched.clear();
-                for &q in &a_states {
-                    let off = &rev_off[c];
-                    for &p in &rev[c][off[q as usize] as usize..off[q as usize + 1] as usize] {
-                        let b = block[p as usize] as usize;
-                        if marked[b] == 0 {
-                            touched.push(b as u32);
-                        }
-                        let i = pos[p as usize] as usize;
-                        let j = blocks[b].0 + marked[b] as usize;
-                        if i != j {
-                            let other = elems[j];
-                            elems.swap(i, j);
-                            pos[other as usize] = i as u32;
-                            pos[p as usize] = j as u32;
-                        }
-                        marked[b] += 1;
+        // Split transitions by label.
+        cords.elems.sort_unstable_by_key(|&t| label[t as usize]);
+        for (i, &t) in cords.elems.iter().enumerate() {
+            cords.loc[t as usize] = i as u32;
+        }
+        if m > 0 {
+            cords.count = 0;
+            let mut current = label[cords.elems[0] as usize];
+            cords.first[0] = 0;
+            for i in 0..m {
+                let t = cords.elems[i] as usize;
+                if label[t] != current {
+                    current = label[t];
+                    cords.past[cords.count] = i as u32;
+                    cords.count += 1;
+                    cords.first[cords.count] = i as u32;
+                }
+                cords.set[t] = cords.count as u32;
+            }
+            cords.past[cords.count] = m as u32;
+            cords.count += 1;
+        }
+
+        // Main refinement loop.
+        let mut b = 1usize;
+        let mut c = 0usize;
+        while c < cords.count {
+            for i in cords.first[c]..cords.past[c] {
+                blocks.mark(tail[cords.elems[i as usize] as usize]);
+            }
+            blocks.split();
+            c += 1;
+            while b < blocks.count {
+                for i in blocks.first[b]..blocks.past[b] {
+                    let q = blocks.elems[i as usize] as usize;
+                    for &t in &incoming[in_off[q] as usize..in_off[q + 1] as usize] {
+                        cords.mark(t);
                     }
                 }
-                for &b in &touched {
-                    let b = b as usize;
-                    let m = marked[b] as usize;
-                    marked[b] = 0;
-                    let (s, e) = blocks[b];
-                    if m == e - s {
-                        continue;
-                    }
-                    // Split: marked part becomes a new block.
-                    let nb = blocks.len();
-                    blocks.push((s, s + m));
-                    blocks[b] = (s + m, e);
-                    for i in s..s + m {
-                        block[elems[i] as usize] = nb as u32;
-                    }
-                    marked.push(0);
-                    if in_work[b] {
-                        in_work.push(true);
-                        worklist.push(nb as u32);
-                    } else {
-                        let push_new = m <= e - s - m;
-                        in_work.push(push_new);
-                        if push_new {
-                            worklist.push(nb as u32);
-                        } else {
-                            in_work[b] = true;
-                            worklist.push(b as u32);
-                        }
-                    }
-                }
+                cords.split();
+                b += 1;
             }
         }
 
-        // Rebuild: one state per block, except the sink's block.
-        let sink_block = block[sink as usize];
-        let mut renumber: Vec<u32> = vec![DEAD; blocks.len()];
-        let mut count = 0u32;
-        for b in 0..blocks.len() as u32 {
-            if b != sink_block {
-                renumber[b as usize] = count;
-                count += 1;
-            }
+        // Rebuild: one state per block; blocks are numbered so that the
+        // block of the start state can be anything, so renumber.
+        let k = blocks.count;
+        let mut accepting = vec![false; k];
+        let mut next = vec![DEAD; k * ALPHABET];
+        for q in 0..n {
+            let bq = blocks.set[q] as usize;
+            accepting[bq] = self.accepting[q];
         }
-        let mut accepting = vec![false; count as usize];
-        let mut next = vec![DEAD; count as usize * ALPHABET];
-        for b in 0..blocks.len() {
-            if b as u32 == sink_block {
-                continue;
-            }
-            let rep = elems[blocks[b].0] as usize;
-            let id = renumber[b] as usize;
-            accepting[id] = self.accepting[rep];
-            for c in 0..ALPHABET {
-                let t = delta(rep, c);
-                let tb = block[t as usize];
-                next[id * ALPHABET + c] = renumber[tb as usize];
-            }
+        for t in 0..m {
+            let from = blocks.set[tail[t] as usize] as usize;
+            let to = blocks.set[head[t] as usize];
+            next[from * ALPHABET + label[t] as usize] = to;
         }
-        let start = renumber[block[self.start as usize] as usize];
+        let start = blocks.set[self.start as usize];
         Dfa { start, accepting, next }.pruned()
     }
 
@@ -547,5 +500,87 @@ impl Dfa {
         nfa.set_start(self.start);
         nfa.mark_minimal_dfa();
         nfa
+    }
+}
+
+/// The refinable partition of Valmari & Lehtinen: elements are permuted in
+/// `elems` so each set is a contiguous range `first[s]..past[s]`; marking
+/// moves an element to the front of its set, and `split` cuts every set
+/// with marked elements in two.
+struct Refinement {
+    count: usize,
+    elems: Vec<u32>,
+    loc: Vec<u32>,
+    set: Vec<u32>,
+    first: Vec<u32>,
+    past: Vec<u32>,
+    marked: Vec<u32>,
+    touched: Vec<u32>,
+}
+
+impl Refinement {
+    fn new(n: usize) -> Refinement {
+        let count = usize::from(n > 0);
+        Refinement {
+            count,
+            elems: (0..n as u32).collect(),
+            loc: (0..n as u32).collect(),
+            set: vec![0; n],
+            first: vec![0; n + 1],
+            past: {
+                let mut p = vec![0; n + 1];
+                p[0] = n as u32;
+                p
+            },
+            marked: vec![0; n + 1],
+            touched: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn mark(&mut self, e: u32) {
+        let s = self.set[e as usize] as usize;
+        let i = self.loc[e as usize];
+        let j = self.first[s] + self.marked[s];
+        if i >= j {
+            // Not yet marked (marked elements sit at the front of the set).
+            let other = self.elems[j as usize];
+            self.elems[i as usize] = other;
+            self.loc[other as usize] = i;
+            self.elems[j as usize] = e;
+            self.loc[e as usize] = j;
+            if self.marked[s] == 0 {
+                self.touched.push(s as u32);
+            }
+            self.marked[s] += 1;
+        }
+    }
+
+    fn split(&mut self) {
+        while let Some(s) = self.touched.pop() {
+            let s = s as usize;
+            let j = self.first[s] + self.marked[s];
+            if j == self.past[s] {
+                self.marked[s] = 0;
+                continue;
+            }
+            // The smaller half becomes the new set.
+            let z = self.count;
+            if self.marked[s] <= self.past[s] - j {
+                self.first[z] = self.first[s];
+                self.past[z] = j;
+                self.first[s] = j;
+            } else {
+                self.past[z] = self.past[s];
+                self.first[z] = j;
+                self.past[s] = j;
+            }
+            for i in self.first[z]..self.past[z] {
+                self.set[self.elems[i as usize] as usize] = z as u32;
+            }
+            self.marked[s] = 0;
+            self.marked[z] = 0;
+            self.count += 1;
+        }
     }
 }

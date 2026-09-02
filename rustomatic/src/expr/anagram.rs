@@ -27,7 +27,7 @@
 //! space self-loop to every resulting state. This yields the same language
 //! but keeps the subset construction to one implicit state per multiset.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::automata::{Dfa, Nfa, ALPHABET, DEAD, SPACE};
 
@@ -124,30 +124,35 @@ pub fn build_anagram(parts: Vec<Nfa>, limits: &Limits, position: usize) -> Resul
         }
     }
 
-    // Epsilon-closure + canonicalization of a kernel set.
-    let closure = |kernel: &[Tup], seen: &mut HashSet<Tup>, work: &mut Vec<Tup>, out: &mut Vec<Tup>| {
+    // Epsilon-closure + canonicalization of a kernel set. Sets are tiny, so
+    // a plain vector with linear membership tests beats hashing.
+    let closure = |kernel: &[Tup], seen: &mut Vec<Tup>, work: &mut Vec<Tup>, out: &mut Vec<Tup>| {
         seen.clear();
         work.clear();
+        let insert = |seen: &mut Vec<Tup>, t: Tup| -> bool {
+            if seen.contains(&t) {
+                false
+            } else {
+                seen.push(t);
+                true
+            }
+        };
         for &t in kernel {
-            if seen.insert(t) {
+            if insert(seen, t) {
                 work.push(t);
             }
         }
         while let Some(t) = work.pop() {
             if t.part == PART_NONE {
-                // Start entries reached from a Between state are recorded
-                // but not expanded: the only thing they could add is the
-                // skip of an optional part, which is implied by `t`.
-                for (i, p) in unique.iter().enumerate() {
-                    if digit(t.vec, i) > 0 {
-                        seen.insert(Tup { vec: t.vec, part: i as u32, state: p.dfa.start() });
-                    }
-                }
+                // Start entries reached from a Between state are implied by
+                // it (they are dropped from the canonical form below) and
+                // expanding them could only add skips of optional parts,
+                // which `t` already implies. Nothing to do.
             } else {
                 let p = &unique[t.part as usize];
                 if p.dfa.is_accepting(t.state) {
                     let n = Tup { vec: t.vec - strides[t.part as usize], part: PART_NONE, state: 0 };
-                    if seen.insert(n) {
+                    if insert(seen, n) {
                         work.push(n);
                     }
                 }
@@ -194,11 +199,12 @@ pub fn build_anagram(parts: Vec<Nfa>, limits: &Limits, position: usize) -> Resul
     };
     let accepts = |set: &[Tup]| -> bool { set.iter().any(|t| t.part == PART_NONE && skippable(t.vec)) };
 
+    let t0 = std::time::Instant::now();
     let mut ids: HashMap<Vec<Tup>, u32> = HashMap::new();
     let mut sets: Vec<Vec<Tup>> = Vec::new();
     let mut accepting: Vec<bool> = Vec::new();
     let mut next: Vec<u32> = Vec::new();
-    let mut seen: HashSet<Tup> = HashSet::new();
+    let mut seen: Vec<Tup> = Vec::new();
     let mut work: Vec<Tup> = Vec::new();
     let mut canon: Vec<Tup> = Vec::new();
 
@@ -258,5 +264,23 @@ pub fn build_anagram(parts: Vec<Nfa>, limits: &Limits, position: usize) -> Resul
     drop(ids);
     drop(sets);
 
-    Ok(Dfa::from_table(0, accepting, next).minimized())
+    let t_build = t0.elapsed();
+    let t1 = std::time::Instant::now();
+    let dfa = Dfa::from_table(0, accepting, next);
+    let t_prune = t1.elapsed();
+    let t2 = std::time::Instant::now();
+    let n_before = dfa.num_states();
+    let dfa = dfa.minimized();
+    if std::env::var_os("DEBUG_ANAGRAM").is_some() {
+        eprintln!(
+            "anagram: build {:?} ({} states), prune {:?}, minimize {:?} ({} -> {})",
+            t_build,
+            state,
+            t_prune,
+            t2.elapsed(),
+            n_before,
+            dfa.num_states()
+        );
+    }
+    Ok(dfa)
 }

@@ -139,7 +139,21 @@ impl Index {
     /// indexed strings end exactly at this node.
     #[inline]
     pub fn children(&self, node: Node, count: i64, out: &mut Vec<Choice>) -> Result<i64, IndexError> {
-        self.decode(node, count, None, out)
+        self.decode(node, count, |_| true, out)
+    }
+
+    /// Like [`Index::children`] but only decodes entries whose letter
+    /// satisfies `keep`, skipping the count/offset decoding of the rest. The
+    /// returned remainder subtracts only the kept entries.
+    #[inline]
+    pub fn children_if<K: Fn(u8) -> bool>(
+        &self,
+        node: Node,
+        count: i64,
+        keep: K,
+        out: &mut Vec<Choice>,
+    ) -> Result<i64, IndexError> {
+        self.decode(node, count, keep, out)
     }
 
     /// Like [`Index::children`] but only returns entries whose letter is in
@@ -153,15 +167,15 @@ impl Index {
         max: u8,
         out: &mut Vec<Choice>,
     ) -> Result<i64, IndexError> {
-        self.decode(node, count, Some((min, max)), out)
+        self.decode(node, count, |ch| ch >= min && ch <= max, out)
     }
 
     #[inline]
-    fn decode(
+    fn decode<K: Fn(u8) -> bool>(
         &self,
         node: Node,
         mut count: i64,
-        range: Option<(u8, u8)>,
+        keep: K,
         out: &mut Vec<Choice>,
     ) -> Result<i64, IndexError> {
         if node.is_none() {
@@ -186,7 +200,7 @@ impl Index {
             if n < 1 {
                 return Err(fail(n as u64, "need immediate next"));
             }
-            if range.map(|(min, max)| header >= min && header <= max).unwrap_or(true) {
+            if keep(header) {
                 out.push(Choice { ch: header, count, next: Node(n as u64) });
             }
             return Ok(0);
@@ -225,13 +239,10 @@ impl Index {
 
         let start = n - num * size;
         let table = &data[start..n];
-        out.reserve(num);
         for entry in table.chunks_exact(size) {
             let ch = entry[0];
-            if let Some((min, max)) = range {
-                if ch < min || ch > max {
-                    continue;
-                }
+            if !keep(ch) {
+                continue;
             }
             let cnt = match count_size {
                 1 => entry[1] as i64,

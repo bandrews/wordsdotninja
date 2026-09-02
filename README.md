@@ -319,8 +319,8 @@ kubectl apply -f k8s/discord-bot.yaml
 The API is now served by [rustomatic](rustomatic/README.md), a Rust port of
 Nutrimatic that keeps the query language and index format and answers
 typical queries in milliseconds by holding the memory-mapped indexes in one
-long-lived process instead of spawning `find-expr` per request. Search
-performance is on par with the C++ tools (see the rustomatic README for
+long-lived process instead of spawning `find-expr` per request. Searches
+run 2-5x faster than the C++ tools (see the rustomatic README for
 side-by-side numbers).
 
 ```bash
