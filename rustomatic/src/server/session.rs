@@ -81,12 +81,13 @@ impl Session {
         let started = Instant::now();
         let Some(driver) = self.driver.as_mut() else { return };
         const CHUNK: u64 = 20_000;
+        let mut next_check = driver.steps() + CHUNK;
         while self.results.len() < wanted && self.stop.is_none() {
             if driver.steps() >= max_steps {
                 self.stop = Some(Stop::ComputationLimit(driver.steps()));
                 break;
             }
-            let target = (driver.steps() + CHUNK).min(max_steps);
+            let target = next_check.min(max_steps);
             match driver.next_within(target) {
                 Some(r) => {
                     let text = String::from_utf8_lossy(trim_spaces(r.text)).into_owned();
@@ -98,15 +99,19 @@ impl Session {
                         self.stop = Some(Stop::Exhausted);
                         break;
                     }
-                    // Chunk boundary: check the soft limits.
-                    if started.elapsed() > time_limit {
-                        self.stop = Some(Stop::ResourceLimit("Query timed out (too much CPU time)".into()));
-                        break;
-                    }
-                    if driver.memory_bytes() > max_memory {
-                        self.stop = Some(Stop::ResourceLimit("Query used too much memory".into()));
-                        break;
-                    }
+                }
+            }
+            // Soft limits are checked every CHUNK steps whether or not
+            // results are flowing.
+            if driver.steps() >= next_check {
+                next_check = driver.steps() + CHUNK;
+                if started.elapsed() > time_limit {
+                    self.stop = Some(Stop::ResourceLimit("Query timed out (too much CPU time)".into()));
+                    break;
+                }
+                if driver.memory_bytes() > max_memory {
+                    self.stop = Some(Stop::ResourceLimit("Query used too much memory".into()));
+                    break;
                 }
             }
         }
