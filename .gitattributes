@@ -1,0 +1,3 @@
+# Unix line endings on every machine, whatever its git settings: with \r\n,
+# scripts don't start on macOS or Linux. Binary files are left alone.
+* text=auto eol=lf

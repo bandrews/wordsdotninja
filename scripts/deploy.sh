@@ -21,7 +21,8 @@
 # api-legacy compiles the C++ tools. On an Apple silicon Mac that is emulated
 # and slow unless Docker still has it cached; leave it out if it hasn't changed.
 
-# Written for bash 3.2, which is what macOS has.
+# Written for bash 3.2, which is what macOS has. Needs Unix line endings, which
+# .gitattributes sees to.
 set -euo pipefail
 
 HUB=${HUB:-andrewsbw}
