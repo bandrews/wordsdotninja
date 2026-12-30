@@ -6,12 +6,22 @@ use std::time::{Duration, Instant};
 
 use crate::expr::{compile_with_limits, Limits};
 use crate::index::Index;
-use crate::search::{ExprFilter, SearchDriver, DEFAULT_RESTART};
+use crate::search::{ExprFilter, SearchDriver, SearchResult, DEFAULT_RESTART};
+use crate::tea::{compile_tea, Balance, Compiled, TeaOptions, VarFilter};
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct SessionKey {
     pub dictionary: String,
     pub query: String,
+    pub syntax: Syntax,
+}
+
+/// The language a query is written in.
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Syntax {
+    #[default]
+    Nutrimatic,
+    Tea(TeaOptions),
 }
 
 /// One result as served to clients.
@@ -20,6 +30,10 @@ pub struct Hit {
     pub text: String,
     pub score: f64,
     pub rank: usize,
+    /// TEA's anagram balance: letters the answer added (`+QS`) or left
+    /// unused (`-B`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub balance: Option<String>,
 }
 
 /// Why a search stopped producing results (if it did).
@@ -35,9 +49,49 @@ pub enum Stop {
     Error(String),
 }
 
+/// A search driver for whichever kind of filter the query needs.
+enum Driver {
+    Expr(SearchDriver<ExprFilter>),
+    Vars(SearchDriver<Box<VarFilter>>),
+}
+
+macro_rules! with_driver {
+    ($driver:expr, $d:ident => $body:expr) => {
+        match $driver {
+            Driver::Expr($d) => $body,
+            Driver::Vars($d) => $body,
+        }
+    };
+}
+
+impl Driver {
+    fn next_within(&mut self, max_steps: u64) -> Option<SearchResult<'_>> {
+        with_driver!(self, d => d.next_within(max_steps))
+    }
+
+    fn steps(&self) -> u64 {
+        with_driver!(self, d => d.steps())
+    }
+
+    fn is_done(&self) -> bool {
+        with_driver!(self, d => d.is_done())
+    }
+
+    fn memory_bytes(&self) -> usize {
+        with_driver!(self, d => d.memory_bytes())
+    }
+
+    fn filter_exhausted(&self) -> bool {
+        with_driver!(self, d => d.filter_exhausted())
+    }
+}
+
 /// A search in progress (or finished), owning its driver until it stops.
 pub struct Session {
-    driver: Option<SearchDriver<ExprFilter>>,
+    driver: Option<Driver>,
+    balance: Option<Balance>,
+    /// Remarks on how the query was interpreted, for the user.
+    pub notes: Vec<String>,
     pub results: Vec<Hit>,
     pub stop: Option<Stop>,
     pub steps: u64,
@@ -61,16 +115,64 @@ impl Session {
         match compile_with_limits(&format!("({}) ", query), limits) {
             Ok(dfa) => {
                 let filter = ExprFilter::new(&dfa);
-                let driver = SearchDriver::new(index, filter, DEFAULT_RESTART);
-                Session { driver: Some(driver), results: Vec::new(), stop: None, steps: 0, elapsed: Duration::ZERO }
+                Session::searching(Driver::Expr(SearchDriver::new(index, filter, DEFAULT_RESTART)))
             }
-            Err(e) => Session {
-                driver: None,
-                results: Vec::new(),
-                stop: Some(Stop::Error(format!("can't parse \"{}\": {}", query, e))),
-                steps: 0,
-                elapsed: Duration::ZERO,
-            },
+            Err(e) => Session::failed(format!("can't parse \"{}\": {}", query, e)),
+        }
+    }
+
+    /// Like [`Session::new`], for a query in TEA syntax. `max_memory` bounds
+    /// the search's working set, as in [`Session::advance`].
+    pub fn new_tea(
+        index: Arc<Index>,
+        query: &str,
+        options: &TeaOptions,
+        limits: &Limits,
+        max_memory: usize,
+    ) -> Session {
+        match compile_tea(query, options, limits, max_memory) {
+            Ok(tea) => {
+                // TEA looks things up in a dictionary, so unlike Nutrimatic
+                // it never restarts to assemble phrases of its own.
+                let driver = match tea.compiled {
+                    Compiled::Dfa(dfa) => Driver::Expr(SearchDriver::new(index, ExprFilter::new(&dfa), 0.0)),
+                    Compiled::Vars(filter) => Driver::Vars(SearchDriver::new(index, filter, 0.0)),
+                };
+                Session { balance: tea.balance, notes: tea.notes, ..Session::searching(driver) }
+            }
+            Err(e) => Session::failed(format!("can't parse \"{}\" as a TEA pattern: {}", query, e)),
+        }
+    }
+
+    fn searching(driver: Driver) -> Session {
+        Session {
+            driver: Some(driver),
+            balance: None,
+            notes: Vec::new(),
+            results: Vec::new(),
+            stop: None,
+            steps: 0,
+            elapsed: Duration::ZERO,
+        }
+    }
+
+    fn failed(message: String) -> Session {
+        Session {
+            driver: None,
+            balance: None,
+            notes: Vec::new(),
+            results: Vec::new(),
+            stop: Some(Stop::Error(message)),
+            steps: 0,
+            elapsed: Duration::ZERO,
+        }
+    }
+
+    /// Start the session `key` describes.
+    pub fn for_key(index: Arc<Index>, key: &SessionKey, limits: &Limits, max_memory: usize) -> Session {
+        match &key.syntax {
+            Syntax::Nutrimatic => Session::new(index, &key.query, limits),
+            Syntax::Tea(options) => Session::new_tea(index, &key.query, options, limits, max_memory),
         }
     }
 
@@ -92,11 +194,16 @@ impl Session {
                 Some(r) => {
                     let text = String::from_utf8_lossy(trim_spaces(r.text)).into_owned();
                     let rank = self.results.len();
-                    self.results.push(Hit { text, score: r.score, rank });
+                    let balance = self.balance.as_ref().and_then(|b| b.describe(&text));
+                    self.results.push(Hit { text, score: r.score, rank, balance });
                 }
                 None => {
                     if driver.is_done() {
-                        self.stop = Some(Stop::Exhausted);
+                        self.stop = Some(if driver.filter_exhausted() {
+                            Stop::ResourceLimit("Query used too much memory".into())
+                        } else {
+                            Stop::Exhausted
+                        });
                         break;
                     }
                 }

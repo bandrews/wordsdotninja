@@ -199,6 +199,62 @@ fn memory_cap_stops_the_search_but_keeps_results() {
 }
 
 #[tokio::test]
+async fn tea_syntax_is_opt_in() {
+    let (app, _dir) = app();
+    let texts = |json: &Value| -> Vec<String> {
+        json["results"].as_array().unwrap().iter().map(|r| r["text"].as_str().unwrap().to_string()).collect()
+    };
+
+    // `;listen` is only an anagram in TEA syntax.
+    let (status, json) = get_json(&app, "/search?q=%3Blisten&syntax=tea").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(json["syntax"], "tea");
+    assert_eq!(texts(&json), ["silent", "listen", "enlist", "tinsel", "inlets"]);
+    assert!(json.get("notes").is_none() && json["results"][0].get("balance").is_none());
+    let (_, json) = get_json(&app, "/search?q=%3Blisten").await;
+    assert_eq!(json["syntax"], "nutrimatic");
+    assert!(json["error"].as_str().unwrap().contains("can't parse"));
+
+    // The same text in the two languages must not share a cached session.
+    let (_, json) = get_json(&app, "/search?q=c*t").await;
+    assert_eq!(texts(&json), Vec::<String>::new());
+    let (_, json) = get_json(&app, "/search?q=c*t&syntax=tea").await;
+    assert_eq!(texts(&json), ["cat", "cot", "cut"]);
+    let (_, json) = get_json(&app, "/search?q=c*t&syntax=tea&min_length=4").await;
+    assert_eq!(texts(&json), Vec::<String>::new());
+
+    // Entries are looked up, not combined into new phrases.
+    let (_, json) = get_json(&app, "/search?q=helloworld&syntax=tea").await;
+    assert_eq!(texts(&json), Vec::<String>::new());
+
+    let (_, json) = get_json(&app, "/search?q=*%3Bcatz&syntax=tea").await;
+    assert_eq!(json["results"][0]["balance"], "-Z");
+    let (_, json) = get_json(&app, "/search?q=...-...&syntax=tea").await;
+    assert_eq!(texts(&json), ["the cat"]);
+    assert!(json["notes"][0].as_str().unwrap().contains("'-'"));
+    let (_, json) = get_json(&app, "/search?q=.1.2.1&syntax=tea&exclusive=false").await;
+    assert_eq!(texts(&json), Vec::<String>::new());
+
+    let (_, json) = get_json(&app, "/search?q=%23@t&syntax=tea&macro_at=o&phrases=false").await;
+    assert_eq!(texts(&json), ["cot"]);
+    let (_, json) = get_json(&app, "/search?q=%28cat&syntax=tea").await;
+    assert!(json["error"].as_str().unwrap().contains("as a TEA pattern: this '(' is never closed"));
+    let (status, _) = get_json(&app, "/search?q=cat&syntax=qat").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn tea_syntax_works_when_streaming() {
+    let (app, _dir) = app();
+    let uri = "/search/stream?q=1.1%20%7C%20h1221o%20%7C%20t*&syntax=tea&max_length=3";
+    let resp = app.clone().oneshot(Request::get(uri).body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(text.contains(r#""text":"the""#) && !text.contains("the cat"), "{}", text);
+}
+
+#[tokio::test]
 async fn phrases_across_restarts_are_found() {
     let (app, _dir) = app();
     let (_, json) = get_json(&app, "/search?q=hello%20world").await;

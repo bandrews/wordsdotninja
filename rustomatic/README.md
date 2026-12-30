@@ -15,6 +15,7 @@ rustomatic/
 │   ├── index/      on-disk trie format: reader (mmap), writer, walker
 │   ├── automata/   NFA/DFA library replacing OpenFST (determinize, minimize, intersect)
 │   ├── expr/       query parser, anagram construction, compiler
+│   ├── tea/        the alternative TEA query language (docs/tea-syntax.md)
 │   ├── search/     best-first search driver, filters, printf-compatible formatting
 │   ├── tools/      make-index, merge-indexes, remove-markup
 │   ├── server/     axum HTTP API (+ MCP endpoint) for the frontend
@@ -63,7 +64,7 @@ React frontend, the Discord bot and MCP clients work unchanged:
 |----------|---------|
 | `GET /health` | status and which dictionaries loaded |
 | `GET /dictionaries` | dictionary metadata incl. `scale_mapping` |
-| `GET /search?q=&dictionary=&limit=&offset=&max_computation=` | paged results |
+| `GET /search?q=&dictionary=&limit=&offset=&max_computation=` | paged results (add `syntax=tea` for [TEA patterns](../docs/tea-syntax.md)) |
 | `GET /search/stream?q=&dictionary=` | server-sent events (`result`, `limit_reached`, `error`, `done`) |
 | `GET /mcp`, `POST /mcp` | Model Context Protocol manifest and JSON-RPC (`initialize`, `tools/list`, `tools/call`, `nutrimatic_search`) |
 

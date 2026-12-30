@@ -917,3 +917,15 @@ The slash command conversion significantly improves the Discord bot's usability 
   resumable search sessions for paging, and step/time/memory/concurrency
   limits. docker-compose and k8s now build/deploy the Rust image; the
   Python API remains available under the `legacy` compose profile.
+
+## 2026-12-30 - TEA syntax as an optional mode
+
+- New `rustomatic/src/tea/` module: TEA patterns compile to the same automata
+  and search the existing indexes. Letter variables use a lazily built filter.
+- `/search` and `/search/stream` accept `syntax=tea` plus TEA's options;
+  without it nothing changes.
+- Frontend: a switch in Settings, stored in a cookie. Settings can now also be
+  opened from the footer. Search URLs carry their syntax.
+- "Load more" now continues the search being shown, even if the text in the
+  search box has been edited since.
+- What works, what doesn't and why: `docs/tea-syntax.md`.

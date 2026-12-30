@@ -495,6 +495,15 @@ function SearchResults({ results, hasMore, loading, onLoadMore, searchStats, sel
                 }}
               >
                 {result.text}
+                {result.balance && (
+                  <Box
+                    component="span"
+                    title="Anagram balance: + letters the answer adds, - letters it leaves over"
+                    sx={{ ml: 1, fontSize: '0.7rem', fontWeight: 400, color: 'text.secondary' }}
+                  >
+                    {result.balance}
+                  </Box>
+                )}
               </Typography>
               
               {/* Copy icon (hover only) */}

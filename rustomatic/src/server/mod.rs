@@ -28,7 +28,7 @@ use tower_http::cors::{Any, CorsLayer};
 use crate::expr::Limits;
 use crate::index::Index;
 
-pub use session::{Hit, SearchOutcome, Session, SessionCache, SessionKey, Stop};
+pub use session::{Hit, SearchOutcome, Session, SessionCache, SessionKey, Stop, Syntax};
 
 /// Command-line / environment configuration for `rustomatic serve`.
 #[derive(clap::Args, Clone, Debug)]

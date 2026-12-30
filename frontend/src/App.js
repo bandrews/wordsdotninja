@@ -12,7 +12,10 @@ import SearchInterface from './components/SearchInterface';
 import Header from './components/Header';
 import QuickReference from './components/QuickReference';
 import GuidePage from './components/GuidePage';
+import TeaGuidePage from './components/TeaGuidePage';
 import Footer from './components/Footer';
+import { getSettings } from './services/settings';
+import { initialTea } from './services/tea';
 
 // Create Material-UI theme with tighter spacing
 const theme = createTheme({
@@ -71,6 +74,8 @@ function SearchPage() {
   // Initialize hasSearched from URL - this is the source of truth
   const [hasSearched, setHasSearched] = useState(urlHasQuery);
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
+  // Is the search box in TEA syntax? Reported by SearchInterface.
+  const [teaActive, setTeaActive] = useState(() => !!initialTea(getSettings().tea));
 
   // Dictionary state shared between Header and SearchInterface
   // selectedDictionary is managed here; dictionaries/loading come from SearchInterface
@@ -148,6 +153,7 @@ function SearchPage() {
             <SearchInterface
               onSearchPerformed={handleSearchPerformed}
               isLandingPage={true}
+              onTeaActiveChange={setTeaActive}
             />
           </Box>
 
@@ -158,6 +164,7 @@ function SearchPage() {
               onClose={() => setQuickRefOpen(false)}
               isMobile={isMobile}
               isLandingPage={true}
+              tea={teaActive}
             />
           </Box>
         </Container>
@@ -200,6 +207,7 @@ function SearchPage() {
             isLandingPage={false}
             onDictionaryStateChange={handleDictionaryStateChange}
             externalDictionary={selectedDictionary}
+            onTeaActiveChange={setTeaActive}
           />
         </Box>
 
@@ -209,6 +217,7 @@ function SearchPage() {
           onClose={() => setQuickRefOpen(false)}
           isMobile={isMobile}
           isLandingPage={false}
+          tea={teaActive}
         />
       </Container>
     </Box>
@@ -223,6 +232,7 @@ function App() {
       <Routes>
         <Route path="/" element={<SearchPage />} />
         <Route path="/guide" element={<GuidePage />} />
+        <Route path="/tea" element={<TeaGuidePage />} />
       </Routes>
     </ThemeProvider>
   );

@@ -121,6 +121,12 @@ impl<F: SearchFilter> SearchDriver<F> {
         self.nexts.memory_bytes()
             + self.crumbs.len() * std::mem::size_of::<Crumb>()
             + self.seen.iter().map(|s| s.len() + 32).sum::<usize>()
+            + self.filter.memory_bytes()
+    }
+
+    /// Did the filter run out of memory (see [`SearchFilter::is_exhausted`])?
+    pub fn filter_exhausted(&self) -> bool {
+        self.filter.is_exhausted()
     }
 
     /// Run until the next result (or exhaustion). (Not an `Iterator`: the

@@ -31,8 +31,9 @@ import {
   REPETITION_PATTERNS,
   PERFORMANCE_TIPS_QUICK,
 } from '../data/helpContent';
+import { TEA_PATTERNS, TEA_VARIABLES, TEA_COMBINING } from '../data/teaHelp';
 
-function QuickReference({ open, onClose, isMobile, isLandingPage }) {
+function QuickReference({ open, onClose, isMobile, isLandingPage, tea = false }) {
   const [hoveredPattern, setHoveredPattern] = useState(null);
 
   const copyToClipboard = (text) => {
@@ -62,7 +63,7 @@ function QuickReference({ open, onClose, isMobile, isLandingPage }) {
               >
                 <TableCell sx={{ width: compact ? '45px' : '55px', fontFamily: 'monospace', fontWeight: 600 }}>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.4 }}>
-                    <code style={{ fontSize: '0.8rem' }}>{item.pattern}</code>
+                    <code style={{ fontSize: '0.8rem', whiteSpace: tea ? 'nowrap' : undefined }}>{item.pattern}</code>
                     <IconButton
                       size="small"
                       className="copy-icon"
@@ -124,14 +125,26 @@ function QuickReference({ open, onClose, isMobile, isLandingPage }) {
           )}
         </Box>
         <Typography variant="caption" sx={{ fontSize: '0.75rem', opacity: 0.9 }}>
-          Pattern syntax for word searches
+          {tea ? 'TEA pattern syntax' : 'Pattern syntax for word searches'}
         </Typography>
       </Box>
 
       {/* Scrollable Content */}
       <Box sx={{ flex: 1, overflow: 'auto', p: 1.2 }}>
         {/* Three-column layout for landing page */}
-        {isLandingPage ? (
+        {tea ? (
+          <Grid container spacing={isLandingPage ? 1.5 : 0}>
+            {[
+              ['Patterns', TEA_PATTERNS],
+              ['Variables, macros, punctuation', TEA_VARIABLES],
+              ['Combining', TEA_COMBINING],
+            ].map(([title, patterns]) => (
+              <Grid item xs={12} md={isLandingPage ? 4 : 12} key={title}>
+                <PatternTable patterns={patterns} title={title} compact={!isLandingPage} />
+              </Grid>
+            ))}
+          </Grid>
+        ) : isLandingPage ? (
           <Grid container spacing={1.5}>
             <Grid item xs={12} md={4}>
               <PatternTable patterns={QUERY_TYPES} title="Query Types" />
@@ -174,17 +187,17 @@ function QuickReference({ open, onClose, isMobile, isLandingPage }) {
             <Typography
               sx={{ fontSize: '0.95rem', fontWeight: 500, color: 'text.primary', mb: 0.5 }}
             >
-              Learn advanced patterns, tips & practice challenges
+              {tea ? 'All of TEA’s patterns, and what works differently here' : 'Learn advanced patterns, tips & practice challenges'}
             </Typography>
             <Typography
               sx={{ fontSize: '0.8rem', color: 'text.secondary' }}
             >
-              Combining queries, letterbanks, anagrams & more
+              {tea ? 'Turn TEA syntax off in Settings' : 'Combining queries, letterbanks, anagrams & more'}
             </Typography>
           </Box>
           <Button
             component={Link}
-            to="/guide"
+            to={tea ? '/tea' : '/guide'}
             variant="contained"
             startIcon={<GuideIcon sx={{ fontSize: '1.3rem' }} />}
             sx={{
@@ -200,7 +213,7 @@ function QuickReference({ open, onClose, isMobile, isLandingPage }) {
               boxShadow: 2,
             }}
           >
-            Syntax Guide
+            {tea ? 'TEA Syntax' : 'Syntax Guide'}
           </Button>
         </Box>
       </Box>

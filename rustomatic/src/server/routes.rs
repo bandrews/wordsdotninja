@@ -12,8 +12,9 @@ use axum::Router;
 use futures::stream::Stream;
 use serde::{Deserialize, Serialize};
 
-use super::session::{Hit, Session, SessionKey, Stop};
+use super::session::{Hit, Session, SessionKey, Stop, Syntax};
 use super::{AppState, DictionaryInfo};
+use crate::tea::TeaOptions;
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
@@ -66,6 +67,15 @@ pub struct SearchParams {
     #[serde(default)]
     offset: usize,
     max_computation: Option<u64>,
+    /// `nutrimatic` (default) or `tea`. The remaining parameters are TEA's
+    /// options and only apply to it; see [`TeaOptions`].
+    syntax: Option<String>,
+    macro_at: Option<String>,
+    macro_hash: Option<String>,
+    exclusive: Option<bool>,
+    min_length: Option<usize>,
+    max_length: Option<usize>,
+    phrases: Option<bool>,
 }
 
 fn default_dictionary() -> String {
@@ -80,6 +90,8 @@ fn default_limit() -> usize {
 struct SearchResponse {
     query: String,
     dictionary: String,
+    /// The language the query was read as.
+    syntax: &'static str,
     results: Vec<Hit>,
     total_results: usize,
     /// True when the search stopped because of a budget (steps, time or
@@ -90,6 +102,9 @@ struct SearchResponse {
     limit_reason: Option<String>,
     /// Set only for real failures (e.g. an unparseable expression).
     error: Option<String>,
+    /// Remarks on how the query was interpreted.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<String>,
     /// Server-side timing, for comparing backends.
     timing: Timing,
 }
@@ -108,7 +123,12 @@ struct Timing {
 }
 
 /// Resolve the request's dictionary and query, returning the session.
-fn resolve(state: &Arc<AppState>, q: &str, dictionary: &str) -> Result<(SessionKey, Arc<Mutex<Session>>), ApiError> {
+fn resolve(
+    state: &Arc<AppState>,
+    q: &str,
+    dictionary: &str,
+    syntax: Syntax,
+) -> Result<(SessionKey, Arc<Mutex<Session>>), ApiError> {
     let query = q.trim();
     if query.is_empty() {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Query cannot be empty".into()));
@@ -120,9 +140,10 @@ fn resolve(state: &Arc<AppState>, q: &str, dictionary: &str) -> Result<(SessionK
         .index
         .clone()
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("Dictionary file not found: {}", dict.info.name)))?;
-    let key = SessionKey { dictionary: dictionary.to_string(), query: query.to_string() };
+    let key = SessionKey { dictionary: dictionary.to_string(), query: query.to_string(), syntax };
     let limits = state.limits.clone();
-    let session = state.sessions.get_or_create(key.clone(), || Session::new(index, query, &limits));
+    let max_memory = state.config.max_search_memory;
+    let session = state.sessions.get_or_create(key.clone(), || Session::for_key(index, &key, &limits, max_memory));
     Ok((key, session))
 }
 
@@ -163,7 +184,7 @@ async fn search(
             format!("limit must be between 1 and {}", state.config.max_page),
         ));
     }
-    let (key, session) = resolve(&state, &p.q, &p.dictionary)?;
+    let (key, session) = resolve(&state, &p.q, &p.dictionary, syntax_of!(p)?)?;
     let max_steps = p.max_computation.unwrap_or(state.config.max_computation).min(state.config.max_computation);
     let wanted = p.offset.saturating_add(p.limit);
     let (cached, before_ms) = {
@@ -171,11 +192,12 @@ async fn search(
         (s.steps > 0 || s.stop.is_some(), s.elapsed.as_secs_f64() * 1000.0)
     };
     advance(&state, &key, session.clone(), wanted, max_steps, state.time_limit()).await?;
-    let (outcome, timing) = {
+    let (outcome, notes, timing) = {
         let s = session.lock().unwrap();
         let session_ms = s.elapsed.as_secs_f64() * 1000.0;
         (
             s.outcome(p.offset, p.limit),
+            s.notes.clone(),
             Timing { request_ms: (session_ms - before_ms).max(0.0), session_ms, steps: s.steps, cached },
         )
     };
@@ -188,6 +210,10 @@ async fn search(
         Some(Stop::Exhausted) | None => (false, None, None),
     };
     Ok(Json(SearchResponse {
+        syntax: match key.syntax {
+            Syntax::Nutrimatic => "nutrimatic",
+            Syntax::Tea(_) => "tea",
+        },
         query: key.query,
         dictionary: p.dictionary,
         results: outcome.results,
@@ -195,6 +221,7 @@ async fn search(
         computation_limit_reached: limit_reached,
         limit_reason,
         error,
+        notes,
         timing,
     }))
 }
@@ -205,7 +232,39 @@ pub struct StreamParams {
     #[serde(default = "default_dictionary")]
     dictionary: String,
     max_computation: Option<u64>,
+    /// `nutrimatic` (default) or `tea`. The remaining parameters are TEA's
+    /// options and only apply to it; see [`TeaOptions`].
+    syntax: Option<String>,
+    macro_at: Option<String>,
+    macro_hash: Option<String>,
+    exclusive: Option<bool>,
+    min_length: Option<usize>,
+    max_length: Option<usize>,
+    phrases: Option<bool>,
 }
+
+/// Read the query language from [`SearchParams`] or [`StreamParams`]. (Not a
+/// shared, flattened struct: query strings can't deserialize numbers there.)
+macro_rules! syntax_of {
+    ($p:expr) => {
+        match $p.syntax.as_deref() {
+            None | Some("nutrimatic") => Ok(Syntax::Nutrimatic),
+            Some("tea") => {
+                let default = TeaOptions::default();
+                Ok(Syntax::Tea(TeaOptions {
+                    macro_at: $p.macro_at.clone().unwrap_or(default.macro_at),
+                    macro_hash: $p.macro_hash.clone().unwrap_or(default.macro_hash),
+                    exclusive: $p.exclusive.unwrap_or(default.exclusive),
+                    min_length: $p.min_length,
+                    max_length: $p.max_length,
+                    phrases: $p.phrases.unwrap_or(default.phrases),
+                }))
+            }
+            Some(other) => Err(ApiError(StatusCode::BAD_REQUEST, format!("Unknown syntax: {}", other))),
+        }
+    };
+}
+use syntax_of;
 
 /// Server-sent events: one JSON object per event, `{"type": ...}` with
 /// `result`, `limit_reached`, `error` and `done` variants.
@@ -213,7 +272,7 @@ async fn search_stream(
     State(state): State<Arc<AppState>>,
     Query(p): Query<StreamParams>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
-    let (key, session) = resolve(&state, &p.q, &p.dictionary)?;
+    let (key, session) = resolve(&state, &p.q, &p.dictionary, syntax_of!(p)?)?;
     let max_steps = p.max_computation.unwrap_or(state.config.max_computation).min(state.config.max_computation);
     let (tx, rx) = tokio::sync::mpsc::channel::<serde_json::Value>(64);
     let state2 = state.clone();

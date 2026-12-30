@@ -9,6 +9,15 @@ pub trait SearchFilter: Send + Sync {
     fn is_accepting(&self, state: u64) -> bool;
     /// The state after consuming `ch` from `from`, if any.
     fn transition(&self, from: u64, ch: u8) -> Option<u64>;
+    /// Memory that grows as the search explores the filter, in bytes.
+    fn memory_bytes(&self) -> usize {
+        0
+    }
+    /// Did the filter hit a memory cap of its own and start rejecting
+    /// strings it could not examine?
+    fn is_exhausted(&self) -> bool {
+        false
+    }
 }
 
 impl<F: SearchFilter + ?Sized> SearchFilter for Box<F> {
@@ -23,6 +32,12 @@ impl<F: SearchFilter + ?Sized> SearchFilter for Box<F> {
     #[inline]
     fn transition(&self, from: u64, ch: u8) -> Option<u64> {
         (**self).transition(from, ch)
+    }
+    fn memory_bytes(&self) -> usize {
+        (**self).memory_bytes()
+    }
+    fn is_exhausted(&self) -> bool {
+        (**self).is_exhausted()
     }
 }
 

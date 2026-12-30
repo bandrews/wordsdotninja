@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Box, Container } from '@mui/material';
+import SettingsDialog from './SettingsDialog';
 
 function Footer() {
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const linkStyle = {
     color: 'inherit',
     textDecoration: 'none',
@@ -75,9 +77,17 @@ function Footer() {
             >
               Nutrimatic Docs
             </a>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              style={{ font: 'inherit', background: 'none', border: 'none', padding: 0, cursor: 'pointer', ...linkStyle }}
+            >
+              Settings
+            </button>
           </Box>
         </Box>
       </Container>
+      <SettingsDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} />
     </Box>
   );
 }

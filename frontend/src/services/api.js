@@ -1,5 +1,6 @@
 import axios from 'axios';
-import { getBackend, recordPerf } from './settings';
+import { getBackend, recordPerf, TEA_BACKEND } from './settings';
+import { teaToParams } from './tea';
 
 // The backend (and therefore the base URL, /api or /api-legacy) is chosen
 // per request from the user's settings, so switching backends in the
@@ -11,7 +12,7 @@ const api = axios.create({
 // Add request interceptor for logging
 api.interceptors.request.use(
   (config) => {
-    config.baseURL = getBackend().baseURL;
+    config.baseURL = config.baseURL || getBackend().baseURL;
     console.log(`API Request: ${config.method?.toUpperCase()} ${config.baseURL}${config.url}`);
     return config;
   },
@@ -76,28 +77,40 @@ export const getDictionaries = async () => {
  *
  * The returned object is the API response plus a `perf` field with the
  * browser-measured round trip and whatever timing the backend reported.
+ *
+ * `tea` holds TEA options (see ./tea) if the query is a TEA pattern. Only the
+ * Rust backend understands those, so it is used whatever the settings say.
  */
-export const searchPatterns = async (query, limit = 50, offset = 0, maxComputation = 1000000, dictionary = 'wikipedia') => {
-  const backend = getBackend();
+export const searchPatterns = async (
+  query, limit = 50, offset = 0, maxComputation = 1000000, dictionary = 'wikipedia', tea = null
+) => {
+  const backend = tea ? TEA_BACKEND : getBackend();
   const started = performance.now();
   try {
     const response = await api.get('/search', {
+      baseURL: backend.baseURL,
       params: {
         q: query,
         dictionary,
         limit,
         offset,
         max_computation: maxComputation,
+        ...teaToParams(tea),
       },
     });
 
     const roundTripMs = performance.now() - started;
-    const data = response.data;
+    // A server from before TEA support ignores the parameter and would
+    // answer a different question.
+    const data = tea && response.data.syntax !== 'tea'
+      ? { ...response.data, results: [], error: "This server doesn't support TEA syntax yet." }
+      : response.data;
     const timing = data.timing || null;
     const perf = {
       backend: backend.id,
       backendName: backend.name,
       query,
+      tea: !!tea,
       dictionary,
       offset,
       roundTripMs,
@@ -116,6 +129,7 @@ export const searchPatterns = async (query, limit = 50, offset = 0, maxComputati
       backend: backend.id,
       backendName: backend.name,
       query,
+      tea: !!tea,
       dictionary,
       offset,
       roundTripMs: performance.now() - started,

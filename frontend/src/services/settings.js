@@ -1,8 +1,10 @@
 /**
- * User settings (persisted in localStorage) and the performance log used to
- * compare backends. Both are tiny pub/sub stores so components can react
+ * User settings (persisted in localStorage, except the TEA syntax ones, which
+ * are in a cookie) and the performance log used to compare backends. Both are tiny pub/sub stores so components can react
  * without threading props through the whole tree.
  */
+
+import { readTeaCookie, writeTeaCookie } from './tea';
 
 const SETTINGS_KEY = 'wordsninja-settings';
 
@@ -24,6 +26,8 @@ export const BACKENDS = [
 const DEFAULT_SETTINGS = {
   backend: 'rust',
   showTiming: true,
+  // TEA syntax options, or null to use the standard syntax.
+  tea: null,
 };
 
 let settings = loadSettings();
@@ -33,13 +37,13 @@ function loadSettings() {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     const saved = raw ? JSON.parse(raw) : {};
-    const merged = { ...DEFAULT_SETTINGS, ...saved };
+    const merged = { ...DEFAULT_SETTINGS, ...saved, tea: readTeaCookie() };
     if (!BACKENDS.some((b) => b.id === merged.backend)) {
       merged.backend = DEFAULT_SETTINGS.backend;
     }
     return merged;
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, tea: readTeaCookie() };
   }
 }
 
@@ -47,10 +51,15 @@ export const getSettings = () => settings;
 
 export const getBackend = () => BACKENDS.find((b) => b.id === settings.backend) || BACKENDS[0];
 
+/** The backend that understands TEA syntax, whichever one is selected. */
+export const TEA_BACKEND = BACKENDS.find((b) => b.id === 'rust');
+
 export const updateSettings = (patch) => {
   settings = { ...settings, ...patch };
+  if ('tea' in patch) writeTeaCookie(settings.tea);
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    const { tea, ...stored } = settings;
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(stored));
   } catch {
     // Private mode etc.: keep the in-memory value.
   }
@@ -70,7 +79,8 @@ const perfListeners = new Set();
 
 /**
  * Record one API call. `entry` fields:
- *   backend, query, dictionary, offset, roundTripMs, serverMs (may be null),
+ *   backend, query, tea (is it a TEA pattern?), dictionary, offset,
+ *   roundTripMs, serverMs (may be null),
  *   steps (may be null), cached (may be null), results, limitReached, error
  */
 export const recordPerf = (entry) => {

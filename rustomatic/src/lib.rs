@@ -10,6 +10,7 @@
 //!   existing `.index` files),
 //! * [`automata`] – NFA/DFA machinery replacing OpenFST,
 //! * [`expr`] – the pattern parser and compiler,
+//! * [`tea`] – an alternative pattern language, TEA, over the same indexes,
 //! * [`search`] – the best-first search driver and filters,
 //! * [`tools`] – index construction (`make-index`, `merge-indexes`,
 //!   `remove-markup`),
@@ -20,4 +21,5 @@ pub mod expr;
 pub mod index;
 pub mod search;
 pub mod server;
+pub mod tea;
 pub mod tools;

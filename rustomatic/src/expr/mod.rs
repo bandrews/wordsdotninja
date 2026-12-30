@@ -28,6 +28,8 @@ mod anagram;
 mod compile;
 mod parse;
 
+pub(crate) use anagram::build_anagram;
+pub(crate) use compile::determinize;
 pub use compile::{compile, compile_with_limits, ExprError, Limits};
 pub use parse::{parse_char_class, Parser};
 

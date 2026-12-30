@@ -12,7 +12,7 @@ use axum::Router;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::session::{Session, SessionKey, Stop};
+use super::session::{Session, SessionKey, Stop, Syntax};
 use super::AppState;
 
 pub fn router() -> Router<Arc<AppState>> {
@@ -153,7 +153,7 @@ async fn run_search(state: &Arc<AppState>, args: &SearchArgs) -> Result<Value, (
     let dict =
         state.dictionary(&args.dictionary).ok_or((-32602, format!("Unknown dictionary: {}", args.dictionary)))?;
     let index = dict.index.clone().ok_or((-32000, format!("Dictionary file not found: {}", dict.info.name)))?;
-    let key = SessionKey { dictionary: args.dictionary.clone(), query: query.to_string() };
+    let key = SessionKey { dictionary: args.dictionary.clone(), query: query.to_string(), syntax: Syntax::Nutrimatic };
     let limits = state.limits.clone();
     let session = state.sessions.get_or_create(key.clone(), || Session::new(index, query, &limits));
 

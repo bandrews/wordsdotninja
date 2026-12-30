@@ -109,7 +109,7 @@ function Header({ onQuickRefClick, dictionaries, selectedDictionary, onDictionar
           </IconButton>
         </Tooltip>
 
-        <Tooltip title="Settings (backend, timings)">
+        <Tooltip title="Settings (syntax, backend, timings)">
           <IconButton
             color="inherit"
             onClick={() => setSettingsOpen(true)}

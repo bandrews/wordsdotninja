@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   Paper,
   TextField,
@@ -16,16 +16,25 @@ import {
 } from '@mui/material';
 import { Search as SearchIcon, Refresh as RefreshIcon, CloudOff as CloudOffIcon } from '@mui/icons-material';
 import SearchResults from './SearchResults';
+import TeaBar from './TeaBar';
 import { searchPatterns, getDictionaries } from '../services/api';
-import { getSettings, subscribeSettings } from '../services/settings';
+import { getSettings, subscribeSettings, updateSettings } from '../services/settings';
+import { initialTea, setTeaParams } from '../services/tea';
 
 // Helper to get/set dictionary preference from localStorage
 const DICT_PREF_KEY = 'nutrimatic-dictionary';
 const getSavedDictionary = () => localStorage.getItem(DICT_PREF_KEY) || 'wikipedia';
 const saveDictionary = (dict) => localStorage.setItem(DICT_PREF_KEY, dict);
 
-function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateChange, externalDictionary }) {
+function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateChange, externalDictionary, onTeaActiveChange }) {
   const [query, setQuery] = useState('');
+  // TEA options for the query in the box, or null if it's in standard syntax.
+  // Starts from the URL or the settings and can differ from the settings
+  // after following a link.
+  const [tea, setTea] = useState(() => initialTea(getSettings().tea));
+  const [teaPreference, setTeaPreference] = useState(getSettings().tea);
+  // The search whose results are showing, for fetching more of them.
+  const shownSearch = useRef({ query: '', tea: null });
   const [selectedDictionary, setSelectedDictionary] = useState(() => {
     // Priority: URL param > localStorage > default
     const urlDict = new URLSearchParams(window.location.search).get('dict');
@@ -50,6 +59,30 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
       });
     }
   }, [dictionaries, dictionariesLoading, onDictionaryStateChange]);
+
+  useEffect(() => {
+    onTeaActiveChange?.(!!tea);
+  }, [tea, onTeaActiveChange]);
+
+  // TEA was switched on or off, or its options changed, in the settings.
+  // This applies to the next search; the lengths aren't part of the settings.
+  useEffect(() => {
+    let current = getSettings().tea;
+    return subscribeSettings(({ tea: next }) => {
+      if (next === current) return;
+      current = next;
+      setTeaPreference(next);
+      setTea((prev) => next && { ...next, ...(prev && { shortest: prev.shortest, longest: prev.longest }) });
+    });
+  }, []);
+
+  // Changes made next to the search box.
+  const handleTeaChange = (next) => {
+    setTea(next);
+    if (teaPreference && next.phrases !== teaPreference.phrases) {
+      updateSettings({ tea: { ...teaPreference, phrases: next.phrases } });
+    }
+  };
 
   // React to external dictionary changes (from Header on mobile)
   useEffect(() => {
@@ -104,9 +137,12 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
     const urlParams = new URLSearchParams(window.location.search);
     const urlQuery = urlParams.get('q') || '';
     const urlDict = urlParams.get('dict') || 'wikipedia';
+    const urlTea = initialTea(getSettings().tea);
 
     // Update input field to match URL
     setQuery(urlQuery);
+    setTea(urlTea);
+    shownSearch.current = { query: urlQuery, tea: urlTea };
     setSelectedDictionary(urlDict);
 
     if (!urlQuery.trim()) {
@@ -125,7 +161,7 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
     setSearchStats(null);
 
     try {
-      const response = await searchPatterns(urlQuery, 50, 0, 1000000, urlDict);
+      const response = await searchPatterns(urlQuery, 50, 0, 1000000, urlDict, urlTea);
 
       if (response.error) {
         setError(response.error);
@@ -139,6 +175,7 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
           totalResults: response.total_results,
           computationLimitReached: response.computation_limit_reached,
           limitReason: response.limit_reason,
+          notes: response.notes,
           perf: response.perf,
         });
       }
@@ -168,10 +205,11 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
   }, [executeSearchFromURL]);
 
   // Update URL when user submits a search (pushes to history)
-  const updateURL = (searchQuery, dictionary) => {
+  const updateURL = (searchQuery, dictionary, searchTea) => {
     const url = new URL(window.location);
     url.searchParams.set('q', searchQuery);
     url.searchParams.set('dict', dictionary);
+    setTeaParams(url.searchParams, searchTea);
     window.history.pushState({}, '', url);
   };
 
@@ -189,7 +227,7 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
       isNewSearch = true;
     } else if (isNewSearch) {
       // Update URL with search parameters
-      updateURL(searchQuery, dictionary);
+      updateURL(searchQuery, dictionary, tea);
       // Notify parent that search was performed
       if (onSearchPerformed) {
         onSearchPerformed();
@@ -197,6 +235,7 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
     }
 
     if (isNewSearch) {
+      shownSearch.current = { query: searchQuery, tea };
       setResults([]);
       setError(null);
       setSearchStats(null);
@@ -206,7 +245,7 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
 
     try {
       const offset = isNewSearch ? 0 : results.length;
-      const response = await searchPatterns(searchQuery, 50, offset, 1000000, dictionary);
+      const response = await searchPatterns(searchQuery, 50, offset, 1000000, dictionary, shownSearch.current.tea);
       
       if (response.error) {
         setError(response.error);
@@ -223,6 +262,7 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
             totalResults: response.total_results,
             computationLimitReached: response.computation_limit_reached,
             limitReason: response.limit_reason,
+            notes: response.notes,
             perf: response.perf,
           });
         } else {
@@ -236,7 +276,7 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
     } finally {
       setLoading(false);
     }
-  }, [results, selectedDictionary, onSearchPerformed]);
+  }, [results, selectedDictionary, onSearchPerformed, tea]);
 
   // Backend changed in settings: reload dictionaries from it and re-run the
   // current search so the timings can be compared side by side.
@@ -254,10 +294,10 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
   }, [query, selectedDictionary, loadDictionaries, handleSearch]);
 
   const loadMore = useCallback(() => {
-    if (!loading && hasMore && query.trim()) {
-      handleSearch(query, false, selectedDictionary);
+    if (!loading && hasMore) {
+      handleSearch(shownSearch.current.query, false, selectedDictionary);
     }
-  }, [loading, hasMore, query, selectedDictionary, handleSearch]);
+  }, [loading, hasMore, selectedDictionary, handleSearch]);
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -278,6 +318,15 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
   const getSelectedDictionaryInfo = () => {
     return dictionaries.find(d => d.id === selectedDictionary);
   };
+
+  const teaBar = (
+    <TeaBar
+      tea={tea}
+      preferred={!!teaPreference}
+      onChange={handleTeaChange}
+      onUsePreferred={() => setTea(teaPreference)}
+    />
+  );
 
   // Backend error component
   const BackendErrorDisplay = () => (
@@ -373,7 +422,7 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
                 {/* Search input - grows to fill space on desktop */}
                 <TextField
                   variant="outlined"
-                  placeholder="Enter pattern (e.g., <listen> for anagrams)"
+                  placeholder={`Enter pattern (e.g., ${tea ? ';listen' : '<listen>'} for anagrams)`}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   InputProps={{
@@ -454,6 +503,7 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
                   </Typography>
                 </Box>
               )}
+              {teaBar}
             </Box>
           </Paper>
         )}
@@ -559,6 +609,7 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
               Search
             </Button>
           </Box>
+          {teaBar}
         </Box>
       </Paper>
 
@@ -568,6 +619,13 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
           {error}
         </Alert>
       )}
+
+      {/* Remarks on how the pattern was interpreted */}
+      {searchStats?.notes?.map((note) => (
+        <Alert key={note} severity="info" sx={{ mb: 1, py: 0 }}>
+          {note}
+        </Alert>
+      ))}
 
       {/* Loading Indicator */}
       {loading && results.length === 0 && (
@@ -595,7 +653,9 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
             No results found
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-            Try a different pattern or check the quick reference for syntax examples.
+            {searchStats?.computationLimitReached
+              ? 'The search reached its limit before finding any, so there may still be some. Try the 12Dicts dictionary or a more specific pattern.'
+              : 'Try a different pattern or check the quick reference for syntax examples.'}
           </Typography>
         </Paper>
       )}

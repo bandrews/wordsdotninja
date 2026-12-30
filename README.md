@@ -209,6 +209,7 @@ GET /search?q=<pattern>&dictionary=<dict>&limit=<n>&offset=<n>
 | `dictionary` | string | `wikipedia` | Dictionary: `wikipedia` or `12dicts` |
 | `limit` | int | 100 | Max results (1-1000) |
 | `offset` | int | 0 | Pagination offset |
+| `syntax` | string | `nutrimatic` | `tea` to use [TEA syntax](docs/tea-syntax.md), which has further options |
 
 **Example:**
 ```bash
@@ -275,6 +276,10 @@ data: {'type': 'done'}
 | `{n,m}` | n to m times | `A{3,5}` → 3-5 letter words |
 | `C` | Consonant (incl. y) | `CVC` → cat, dog |
 | `V` | Vowel (a,e,i,o,u) | `cVt` → cat, cot, cut |
+
+Patterns can also be written in the syntax of TEA Crossword Helper. It is off
+by default; see [docs/tea-syntax.md](docs/tea-syntax.md) for how to turn it on
+and what works differently.
 
 ### Rate Limits
 
