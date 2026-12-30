@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::convert::Infallible;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Query, State};
@@ -12,7 +12,7 @@ use axum::Router;
 use futures::stream::Stream;
 use serde::{Deserialize, Serialize};
 
-use super::session::{Hit, Session, SessionKey, Stop, Syntax};
+use super::session::{Hit, Session, SessionKey, SharedSession, Stop, Syntax};
 use super::{AppState, DictionaryInfo, DEFAULT_DICTIONARY};
 use crate::tea::TeaOptions;
 
@@ -128,7 +128,7 @@ fn resolve(
     q: &str,
     dictionary: &str,
     syntax: Syntax,
-) -> Result<(SessionKey, Arc<Mutex<Session>>), ApiError> {
+) -> Result<(SessionKey, SharedSession), ApiError> {
     let query = q.trim();
     if query.is_empty() {
         return Err(ApiError(StatusCode::BAD_REQUEST, "Query cannot be empty".into()));
@@ -141,9 +141,9 @@ fn resolve(
         .clone()
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("Dictionary file not found: {}", dict.info.name)))?;
     let key = SessionKey { dictionary: dictionary.to_string(), query: query.to_string(), syntax };
-    let limits = state.limits.clone();
-    let max_memory = state.config.max_search_memory;
-    let session = state.sessions.get_or_create(key.clone(), || Session::for_key(index, &key, &limits, max_memory));
+    let session = state.sessions.get_or_create(key.clone(), || {
+        Session::for_key(index, key.clone(), &state.limits, state.config.max_search_memory)
+    });
     Ok((key, session))
 }
 
@@ -151,11 +151,14 @@ fn resolve(
 async fn advance(
     state: &Arc<AppState>,
     key: &SessionKey,
-    session: Arc<Mutex<Session>>,
+    session: SharedSession,
     wanted: usize,
     max_steps: u64,
     time_limit: Duration,
 ) -> Result<(), ApiError> {
+    // First the session, then the permit: waiting for another request to
+    // finish with the same query must not use up a search slot.
+    let mut session = session.lock_owned().await;
     let permit = state
         .semaphore
         .clone()
@@ -165,8 +168,7 @@ async fn advance(
     let max_memory = state.config.max_search_memory;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let mut s = session.lock().unwrap();
-        s.advance(wanted, max_steps, time_limit, max_memory);
+        session.advance(wanted, max_steps, time_limit, max_memory);
     })
     .await
     .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("search task failed: {}", e)))?;
@@ -188,12 +190,12 @@ async fn search(
     let max_steps = p.max_computation.unwrap_or(state.config.max_computation).min(state.config.max_computation);
     let wanted = p.offset.saturating_add(p.limit);
     let (cached, before_ms) = {
-        let s = session.lock().unwrap();
+        let s = session.lock().await;
         (s.steps > 0 || s.stop.is_some(), s.elapsed.as_secs_f64() * 1000.0)
     };
     advance(&state, &key, session.clone(), wanted, max_steps, state.time_limit()).await?;
     let (outcome, notes, timing) = {
-        let s = session.lock().unwrap();
+        let s = session.lock().await;
         let session_ms = s.elapsed.as_secs_f64() * 1000.0;
         (
             s.outcome(p.offset, p.limit),
@@ -292,7 +294,7 @@ async fn search_stream(
                 let _ = tx.send(serde_json::json!({"type": "error", "message": "search task failed"})).await;
                 break;
             }
-            let outcome = session.lock().unwrap().outcome(sent, 50);
+            let outcome = session.lock().await.outcome(sent, 50);
             for hit in &outcome.results {
                 if tx.send(serde_json::json!({"type": "result", "data": hit})).await.is_err() {
                     return;

@@ -28,7 +28,12 @@ use tower_http::cors::{Any, CorsLayer};
 use crate::expr::Limits;
 use crate::index::Index;
 
-pub use session::{Hit, SearchOutcome, Session, SessionCache, SessionKey, Stop, Syntax};
+pub use session::{Hit, SearchOutcome, Session, SessionCache, SessionKey, SharedSession, Stop, Syntax};
+
+/// Default for `--max-states`, chosen to keep compiling an expression to a
+/// few seconds and half a gigabyte; the limits on searching don't cover that.
+/// Anagrams of plain letters may have four times as many (see `anagram.rs`).
+pub const DEFAULT_MAX_STATES: usize = 400_000;
 
 /// Command-line / environment configuration for `rustomatic serve`.
 #[derive(clap::Args, Clone, Debug)]
@@ -46,7 +51,7 @@ pub struct ServeArgs {
     #[arg(long, env = "NUTRIMATIC_CPU_LIMIT", default_value_t = 30)]
     pub time_limit_secs: u64,
     /// Maximum number of automaton states when compiling an expression.
-    #[arg(long, env = "RUSTOMATIC_MAX_STATES", default_value_t = 2_000_000)]
+    #[arg(long, env = "RUSTOMATIC_MAX_STATES", default_value_t = DEFAULT_MAX_STATES)]
     pub max_states: usize,
     /// Approximate memory cap for a single search's working set, in bytes.
     #[arg(long, env = "RUSTOMATIC_MAX_SEARCH_MEMORY", default_value_t = 512 * 1024 * 1024)]

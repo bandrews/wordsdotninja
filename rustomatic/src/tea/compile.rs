@@ -8,11 +8,11 @@
 //! free to stand for letter variables.
 
 use crate::automata::{Dfa, Nfa, Sym, ALPHABET, DEAD, SPACE};
-use crate::expr::{determinize, ExprError, Limits};
+use crate::expr::{determinize, ExprError, Limits, PoolMode};
 
 use super::filter::{Leaf, Node, VarFilter};
 use super::parse::{Expr, Item, LetterSet, Pattern, ANY_LETTER};
-use super::pool::{build_piece_pool, build_pool, PoolMode};
+use super::pool::{build_piece_pool, build_pool};
 use super::TeaOptions;
 
 /// Symbols 0-9 are digits (used for variables), 10-35 are letters.
@@ -99,32 +99,14 @@ impl Compiler<'_> {
         let letter = symbols(letter_mask(ANY_LETTER));
         let min = self.options.min_length.unwrap_or(1).max(1);
         let letters = self.det(&Nfa::repeat(letter, min, self.options.max_length))?;
-        let entry = if self.options.phrases { with_free_spaces(&letters) } else { letters };
-        self.det(&Nfa::concat(entry.to_nfa(), Nfa::symbol_set(&[SPACE])))
+        Ok(self.finish(letters, !self.options.phrases))
     }
 
     /// The strings of `dry` as they appear in the index: with a trailing
     /// space, and with spaces anywhere unless punctuation is exact.
-    fn finish(&self, dry: &Dfa, punctuated: bool) -> Result<Dfa, ExprError> {
-        if punctuated {
-            return self.det(&Nfa::concat(dry.to_nfa(), Nfa::symbol_set(&[SPACE])));
-        }
-        if dry.is_empty() {
-            return Ok(Dfa::empty());
-        }
-        // Spaces loop on every state, except that from an accepting one they
-        // lead to a copy of it, and only those copies accept. If `dry` is
-        // minimal (as everything built here is) then so is the result.
-        let n = dry.num_states();
-        let mut next = with_free_spaces(dry).transition_table().to_vec();
-        let mut accepting = vec![false; n];
-        for state in (0..n).filter(|&s| dry.is_accepting(s as u32)) {
-            let copy = accepting.len() as u32;
-            next[state * ALPHABET + SPACE as usize] = copy;
-            next.extend_from_within(state * ALPHABET..(state + 1) * ALPHABET);
-            accepting.push(true);
-        }
-        Ok(Dfa::from_table(dry.start(), accepting, next))
+    fn finish(&self, dry: Dfa, punctuated: bool) -> Dfa {
+        let wet = if punctuated { dry } else { dry.with_free_spaces() };
+        wet.followed_by_space()
     }
 
     /// Compile the part of an expression outside any subpattern. Operators
@@ -138,7 +120,7 @@ impl Compiler<'_> {
             }
             Expr::Pattern(p) => {
                 let dry = self.pattern(p)?;
-                Ok(Node::Dfa(self.finish(&dry.dfa, dry.punctuated)?))
+                Ok(Node::Dfa(self.finish(dry.dfa, dry.punctuated)))
             }
             Expr::Not(e) => Ok(match self.build_tree(e, leaves)? {
                 Node::Dfa(dfa) => {
@@ -184,10 +166,10 @@ impl Compiler<'_> {
         let mut parts = Vec::new();
         if let Some(items) = &p.template {
             let punctuated = items.iter().any(|i| i.any(&is_punctuation));
-            parts.push(self.finish(&self.template(items)?, punctuated)?);
+            parts.push(self.finish(self.template(items)?, punctuated));
         }
         if let Some(items) = &p.anagram {
-            parts.push(self.finish(&self.anagram(items, p.template.is_some())?, false)?);
+            parts.push(self.finish(self.anagram(items, p.template.is_some())?, false));
         }
         Ok(Leaf { parts, after: interchangeable_vars(p) })
     }
@@ -198,8 +180,10 @@ impl Compiler<'_> {
         let dfa = match (&p.template, &p.anagram) {
             (Some(t), None) => self.template(t)?,
             (None, Some(a)) => self.anagram(a, false)?,
+            // `*;abc` places no demands on the order.
+            (Some(t), Some(a)) if t[..] == [Item::Wild] => self.anagram(a, true)?,
             (Some(t), Some(a)) => {
-                let pool = with_free_spaces(&self.anagram(a, true)?);
+                let pool = self.anagram(a, true)?.with_free_spaces();
                 self.intersect(&self.template(t)?, &pool)?
             }
             (None, None) => Dfa::empty(),
@@ -264,7 +248,7 @@ impl Compiler<'_> {
                 let punctuated = dries.iter().any(|d| d.punctuated);
                 if punctuated {
                     for d in dries.iter_mut().filter(|d| !d.punctuated) {
-                        d.dfa = with_free_spaces(&d.dfa);
+                        d.dfa = std::mem::replace(&mut d.dfa, Dfa::empty()).with_free_spaces();
                     }
                 }
                 let mut dfa = dries.remove(0).dfa;
@@ -342,19 +326,6 @@ impl Compiler<'_> {
             }
         })
     }
-}
-
-/// Allow any number of spaces anywhere. `dfa` must not use spaces.
-fn with_free_spaces(dfa: &Dfa) -> Dfa {
-    if dfa.is_empty() {
-        return Dfa::empty();
-    }
-    let mut next = dfa.transition_table().to_vec();
-    for state in 0..dfa.num_states() {
-        debug_assert_eq!(next[state * ALPHABET + SPACE as usize], DEAD);
-        next[state * ALPHABET + SPACE as usize] = state as u32;
-    }
-    Dfa::from_table(dfa.start(), dfa.accepting_table().to_vec(), next)
 }
 
 /// Every string over the whole alphabet that `dfa` does not accept.

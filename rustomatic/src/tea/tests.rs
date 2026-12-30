@@ -303,12 +303,15 @@ fn searches_an_index() {
 
 #[test]
 fn huge_anagrams_are_refused() {
-    check(";abcdefghijklmnopqr", &["rqponmlkjihgfedcba"], &["abcdefghijklmnopq"]);
-    for pattern in [";abcdefghijklmnopqrst", ";abcdefghijklmnopqrst*", "*;abcdefghijklmnopqrstuvwxyz"] {
-        assert!(error(pattern).contains("too complex"));
+    let limits = Limits { max_states: crate::server::DEFAULT_MAX_STATES };
+    let compile = |pattern: &str| compile_tea(pattern, &TeaOptions::default(), &limits, 1 << 20);
+    for pattern in [";abcdefghijklmnopqrstu", ";abcdefghijklmnopqrstu*", "*;abcdefghijklmnopqrstuvwxyz"] {
+        assert!(compile(pattern).is_err_and(|e| e.message.contains("too complex")), "{}", pattern);
     }
     // It's the different letters that count, not the length.
-    check(";thecatsatonthematthecatsat", &["the cat sat on the mat the cat sat"], &["the cat sat"]);
+    for pattern in [";abcdefghijklmnopqrst", "*;abcdefghijklmnopqrst", ";thecatsatonthematthecatsatonthemat"] {
+        assert!(compile(pattern).is_ok(), "{}", pattern);
+    }
 }
 
 #[test]

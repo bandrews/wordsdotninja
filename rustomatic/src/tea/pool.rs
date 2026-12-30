@@ -3,18 +3,7 @@
 use std::collections::HashMap;
 
 use crate::automata::{Dfa, Nfa, ALPHABET, DEAD};
-use crate::expr::{build_anagram, determinize, ExprError, Limits};
-
-/// How the letters of a word relate to the pool.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PoolMode {
-    /// `;abc`: use every item exactly once.
-    Exact,
-    /// `*;abc`: use any of the items, each at most once.
-    Rack,
-    /// `;abc*`: use every item, plus any other letters.
-    AtLeast,
-}
+use crate::expr::{build_anagram, build_letter_pool, determinize, ExprError, Limits, PoolMode};
 
 /// A pool whose items are single symbols. Each item is the set of symbols
 /// it can stand for, one bit per symbol; `letters` is the set of symbols
@@ -31,6 +20,12 @@ pub fn build_pool(items: &[u64], letters: u64, mode: PoolMode, limits: &Limits) 
             Some(k) => k.1 += 1,
             None => kinds.push((item, 1)),
         }
+    }
+    let any = kinds.iter().fold(0, |acc, k| acc | k.0);
+    if kinds.iter().map(|k| k.0.count_ones()).sum::<u32>() == any.count_ones() {
+        // No symbol is in two kinds.
+        let kinds: Vec<(u64, u32)> = kinds.iter().map(|&(symbols, count)| (symbols, count as u32)).collect();
+        return build_letter_pool(&kinds, letters, mode, limits, 0);
     }
     // Multisets are mixed-radix numbers with one digit per kind.
     let mut strides: Vec<u64> = Vec::with_capacity(kinds.len());

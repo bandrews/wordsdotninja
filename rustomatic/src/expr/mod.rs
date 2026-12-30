@@ -28,7 +28,7 @@ mod anagram;
 mod compile;
 mod parse;
 
-pub(crate) use anagram::build_anagram;
+pub(crate) use anagram::{build_anagram, build_letter_pool, PoolMode};
 pub(crate) use compile::determinize;
 pub use compile::{compile, compile_with_limits, ExprError, Limits};
 pub use parse::{parse_char_class, Parser};
@@ -163,6 +163,68 @@ mod tests {
         assert!(d.accepts_bytes(b"ponmlkjihgfedcba"));
         assert!(!d.accepts_bytes(b"ponmlkjihgfedcbaa"));
         assert_eq!(d.num_states(), 1 << 16);
+        assert!(start.elapsed().as_secs() < 5, "took {:?}", start.elapsed());
+    }
+
+    #[test]
+    fn following_space_is_the_same_as_concatenating_one() {
+        use crate::automata::{Nfa, SPACE};
+        for expr in [
+            "",
+            "\"\"",
+            "cat",
+            "\"cat\"",
+            "<listen>",
+            "\"<listen>\"",
+            "\"a( b)*\"",
+            "\"a( |b)*\"",
+            "\"(a|b )*\"",
+            "\" *\"",
+            "\"a *b?\"",
+            "a*&\"_ _*\"",
+            "\"(a|ab )( c)?\"",
+            "\"a&b\"",
+            "\".*\"",
+            "cat|\"the dog\"",
+        ] {
+            let direct = dfa(expr).followed_by_space();
+            let general = Nfa::concat(dfa(expr).to_nfa(), Nfa::symbol_set(&[SPACE]));
+            let general = Dfa::from_nfa(&general).minimized();
+            assert!(Dfa::equivalent(&direct, &general), "{:?}", expr);
+            assert_eq!(direct.num_states(), general.num_states(), "{:?}", expr);
+        }
+    }
+
+    #[test]
+    fn letter_pools_match_the_general_construction() {
+        // A second part that can't be told apart from a letter at first
+        // sight sends the anagram down the general path.
+        for (pool, general) in [
+            ("<listen>", "<list(e|e)(n|n)>"),
+            ("<aab>", "<(a|\"\"a)ab>"),
+            ("<[xy][xy]ab>", "<(x|y)(y|x)ab>"),
+            ("\"<aab >\"", "\"<a(aa?&__?&a)b >\""),
+        ] {
+            let (pool, general) = (dfa(pool), dfa(general));
+            assert!(Dfa::equivalent(&pool, &general));
+            assert_eq!(pool.num_states(), general.num_states());
+        }
+        // Overlapping sets are not letter pools.
+        check("\"<[ab]a>\"", &["aa", "ba", "ab"], &["bb", "a"]);
+        check("\"<_a>\"", &["aa", "ba", "ab"], &["bb"]);
+        check("\"<a?b>\"", &["b", "ab", "ba"], &["a", ""]);
+    }
+
+    #[test]
+    fn long_anagrams_are_cheap() {
+        // 25 letters of ordinary English: about a million multisets.
+        let limits = Limits { max_states: crate::server::DEFAULT_MAX_STATES };
+        let start = std::time::Instant::now();
+        let d = compile_with_limits("<thequickbrownfoxatehislunchand>", &limits);
+        assert!(d.is_err(), "31 letters, 21 of them different, is beyond the limit");
+        let d = compile_with_limits("<itwasthebestoftimesitwasth>", &limits).unwrap();
+        assert!(d.accepts_bytes(b"it was the best of times it was th"));
+        assert!(!d.accepts_bytes(b"it was the best of times it was"));
         assert!(start.elapsed().as_secs() < 5, "took {:?}", start.elapsed());
     }
 

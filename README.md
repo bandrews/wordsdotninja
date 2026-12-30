@@ -293,11 +293,25 @@ The API supports CORS from any origin, so you can call it directly from browser 
 
 ## Kubernetes Deployment (K3s)
 
-### Build and push images (optional)
+### Deploy a new version
+
+```bash
+docker login
+scripts/deploy.sh
+```
+
+This builds the images, pushes them to Docker Hub, and restarts the
+deployments once every image is there. It shows what it is about to do and
+asks first. Run it with `--help` for the options, or `--dry-run` to only see
+the commands. It doesn't apply changes to the manifests in `k8s/`; for those,
+see [below](#deploy-to-k3s).
+
+### Build and push images by hand
 
 ```bash
 # Build images (use buildx for cross-platform)
 docker buildx build --platform linux/amd64 -t andrewsbw/wordsninja-api:latest -f rustomatic/Dockerfile --push .
+docker buildx build --platform linux/amd64 -t andrewsbw/wordsninja-api-legacy:latest -f api/Dockerfile --push .
 docker buildx build --platform linux/amd64 -t andrewsbw/wordsninja-frontend:latest frontend/ --push
 docker buildx build --platform linux/amd64 -t andrewsbw/wordsninja-discord-bot:latest discord-bot/ --push
 ```

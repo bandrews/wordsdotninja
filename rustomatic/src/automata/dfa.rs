@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use super::nfa::{Nfa, StateId};
-use super::{Sym, ALPHABET};
+use super::{Sym, ALPHABET, SPACE};
 
 /// Marker for "no transition" / "no state".
 pub const DEAD: u32 = u32::MAX;
@@ -32,6 +32,19 @@ impl Dfa {
     pub fn from_table(start: u32, accepting: Vec<bool>, next: Vec<u32>) -> Dfa {
         assert_eq!(next.len(), accepting.len() * ALPHABET);
         Dfa { start, accepting, next }.pruned()
+    }
+
+    /// Like [`Dfa::from_table`], for tables that are known to have no
+    /// unreachable or dead-end states. Checking takes longer, and more
+    /// memory, than it takes to build a big anagram.
+    pub(crate) fn from_live_table(start: u32, accepting: Vec<bool>, next: Vec<u32>) -> Dfa {
+        debug_assert_eq!(next.len(), accepting.len() * ALPHABET);
+        Dfa { start, accepting, next }
+    }
+
+    /// Which states accept, and the transition table.
+    pub fn into_tables(self) -> (Vec<bool>, Vec<u32>) {
+        (self.accepting, self.next)
     }
 
     #[inline]
@@ -440,6 +453,57 @@ impl Dfa {
             i += 1;
         }
         Some(Dfa { start: 0, accepting, next }.pruned())
+    }
+
+    /// The strings of this language with any number of spaces inserted
+    /// anywhere. The language must not use spaces itself.
+    pub fn with_free_spaces(mut self) -> Dfa {
+        for s in 0..self.num_states() {
+            debug_assert_eq!(self.next[s * ALPHABET + SPACE as usize], DEAD);
+            self.next[s * ALPHABET + SPACE as usize] = s as u32;
+        }
+        self
+    }
+
+    /// The strings of this language with a space added at the end. If this
+    /// automaton is minimal then so is the result.
+    ///
+    /// The general way (concatenate, determinize, minimize) works out sets of
+    /// states, but only two kinds can occur: a state `s`, or `s` having just
+    /// read what may be the final space. So each `s` that can be reached by a
+    /// space from an accepting state gets a copy, and only copies accept.
+    pub fn followed_by_space(mut self) -> Dfa {
+        let n = self.num_states();
+        let only_loops = (0..n).all(|s| !self.accepting[s] || self.next[s * ALPHABET + SPACE as usize] == s as u32);
+        let mut copy_of: Vec<u32> = vec![DEAD; n];
+        // The copy for when no more input is possible after the space.
+        let mut end = DEAD;
+        let mut copied: Vec<u32> = Vec::new();
+        for s in (0..n).filter(|&s| self.accepting[s]) {
+            let slot = &mut self.next[s * ALPHABET + SPACE as usize];
+            let copy = if *slot == DEAD { &mut end } else { &mut copy_of[*slot as usize] };
+            if *copy == DEAD {
+                *copy = (n + copied.len()) as u32;
+                copied.push(*slot);
+            }
+            *slot = *copy;
+        }
+        for &s in &copied {
+            if s == DEAD {
+                self.next.resize(self.next.len() + ALPHABET, DEAD);
+            } else {
+                self.next.extend_from_within(s as usize * ALPHABET..(s as usize + 1) * ALPHABET);
+            }
+        }
+        self.accepting = vec![false; n];
+        self.accepting.resize(n + copied.len(), true);
+        // Copies may have made some originals unreachable, but not if they
+        // only stand in for loops.
+        if only_loops {
+            self
+        } else {
+            self.pruned()
+        }
     }
 
     /// A copy with every transition on `sym` removed (then pruned).

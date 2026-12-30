@@ -9,7 +9,7 @@ pub trait SearchFilter: Send + Sync {
     fn is_accepting(&self, state: u64) -> bool;
     /// The state after consuming `ch` from `from`, if any.
     fn transition(&self, from: u64, ch: u8) -> Option<u64>;
-    /// Memory that grows as the search explores the filter, in bytes.
+    /// Approximate heap memory the filter uses, in bytes.
     fn memory_bytes(&self) -> usize {
         0
     }
@@ -50,24 +50,23 @@ pub struct ExprFilter {
 
 impl ExprFilter {
     pub fn new(dfa: &Dfa) -> ExprFilter {
-        if dfa.is_empty() {
-            // A single state that accepts nothing and goes nowhere.
-            return ExprFilter { start: 0, accepting: vec![false], next: vec![DEAD; ALPHABET] };
-        }
-        ExprFilter {
-            start: dfa.start(),
-            accepting: dfa.accepting_table().to_vec(),
-            next: dfa.transition_table().to_vec(),
-        }
+        ExprFilter::from(dfa.clone())
     }
 
     pub fn num_states(&self) -> usize {
         self.accepting.len()
     }
+}
 
-    /// Approximate heap memory used by the tables, in bytes.
-    pub fn memory_bytes(&self) -> usize {
-        self.accepting.len() + self.next.len() * 4
+impl From<Dfa> for ExprFilter {
+    fn from(dfa: Dfa) -> ExprFilter {
+        if dfa.is_empty() {
+            // A single state that accepts nothing and goes nowhere.
+            return ExprFilter { start: 0, accepting: vec![false], next: vec![DEAD; ALPHABET] };
+        }
+        let start = dfa.start();
+        let (accepting, next) = dfa.into_tables();
+        ExprFilter { start, accepting, next }
     }
 }
 
@@ -94,6 +93,10 @@ impl SearchFilter for ExprFilter {
         } else {
             Some(t as u64)
         }
+    }
+
+    fn memory_bytes(&self) -> usize {
+        self.accepting.len() + self.next.len() * 4
     }
 }
 

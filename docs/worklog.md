@@ -939,3 +939,18 @@ The slash command conversion significantly improves the Discord bot's usability 
 - The front page now honours a saved dictionary; it used to reset to Wikipedia.
 - The syntax guide's "try it" links ask for Wikipedia, which its examples
   describe.
+
+## 2026-12-30 - One huge anagram no longer stalls the API
+
+- `<abcdefghijklmnopqrst>` took 17 seconds and 1 GB to compile, on an async
+  worker thread and with the session cache locked, so every other request
+  (health checks included) waited for it.
+- Compiling now happens in the first `Session::advance`, on the blocking pool.
+  Sessions use an async lock, taken before a search slot, so that requests
+  waiting for the same query don't use up slots.
+- Anagrams of plain letters are written out directly instead of discovered,
+  and the trailing space is added without determinizing again: the same query
+  now takes 2 seconds and 0.5 GB including the search.
+- The server's default `--max-states` is 400,000 instead of 2,000,000.
+  Compiled automata now count towards the memory limits.
+- `scripts/deploy.sh` builds and pushes the images and restarts the cluster.

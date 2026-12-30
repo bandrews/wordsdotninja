@@ -75,7 +75,10 @@ Differences from the Python tier, all invisible to the frontend:
 * A search is a resumable **session** cached by (dictionary, query). Paging
   with `offset` continues the same search instead of recomputing it from
   scratch, and the results already computed are served instantly.
-* Queries are bounded in automaton size (`--max-states`), search steps
+* A query is compiled and searched on a worker thread, and requests for the
+  same query share the work, so a slow one doesn't hold up the others.
+* Queries are bounded in automaton size (`--max-states`; plain anagrams may
+  have four times as many, enough for 20 different letters), search steps
   (`max_computation`, default 1M), wall-clock time (`--time-limit-secs`)
   and memory (`--max-search-memory`, `--max-cache-memory`); concurrency is
   capped (`--concurrency`). A pathological query gets

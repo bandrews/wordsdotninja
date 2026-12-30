@@ -52,6 +52,97 @@ struct Part {
     optional: bool,
 }
 
+/// How the letters of a string relate to a pool of letters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PoolMode {
+    /// Use every letter exactly once.
+    Exact,
+    /// Use any of the letters, each at most once.
+    Rack,
+    /// Use every letter, plus any number of the extra ones.
+    AtLeast,
+}
+
+/// How many states a letter pool may have for each one that a compiled
+/// expression may have in general. Pools are written out directly rather
+/// than discovered, and take about a quarter of the memory per state.
+const POOL_ALLOWANCE: usize = 4;
+
+/// The minimal automaton for a pool of single letters, by far the most common
+/// kind of anagram and the one that gets big: it has a state for each
+/// multiset of letters that can be left. Each kind is a set of
+/// interchangeable symbols (one bit per symbol) and how many of them there
+/// are; no symbol may be in two kinds, so there is never a choice of which
+/// letter to use up. `extra` is only used by [`PoolMode::AtLeast`].
+pub fn build_letter_pool(
+    kinds: &[(u64, u32)],
+    extra: u64,
+    mode: PoolMode,
+    limits: &Limits,
+    position: usize,
+) -> Result<Dfa, ExprError> {
+    // Multisets are numbered in mixed radix, one digit per kind.
+    let max_states = limits.max_states.saturating_mul(POOL_ALLOWANCE).min(DEAD as usize / 2);
+    let mut strides: Vec<usize> = Vec::with_capacity(kinds.len());
+    let mut total: usize = 1;
+    for &(_, count) in kinds {
+        strides.push(total);
+        total = total.saturating_mul(count as usize + 1);
+        if total > max_states {
+            return Err(ExprError::too_complex(position));
+        }
+    }
+    let kind_of: Vec<Option<usize>> =
+        (0..ALPHABET).map(|sym| kinds.iter().position(|&(mask, _)| mask >> sym & 1 == 1)).collect();
+
+    let mut next: Vec<u32> = Vec::with_capacity(total * ALPHABET);
+    let mut left: Vec<u32> = vec![0; kinds.len()];
+    for state in 0..total {
+        next.extend((0..ALPHABET).map(|sym| match kind_of[sym] {
+            Some(kind) if left[kind] > 0 => (state - strides[kind]) as u32,
+            _ if mode == PoolMode::AtLeast && extra >> sym & 1 == 1 => state as u32,
+            _ => DEAD,
+        }));
+        // Count up to the next multiset.
+        for (digit, &(_, count)) in left.iter_mut().zip(kinds) {
+            if *digit < count {
+                *digit += 1;
+                break;
+            }
+            *digit = 0;
+        }
+    }
+    let accepting = (0..total).map(|state| state == 0 || mode == PoolMode::Rack).collect();
+    Ok(Dfa::from_live_table(total as u32 - 1, accepting, next))
+}
+
+/// If every part is a single letter (or one of a set of letters) and no
+/// letter could stand for two different parts, the anagram as letter kinds.
+fn as_letter_kinds(parts: &[Part]) -> Option<Vec<(u64, u32)>> {
+    let mut seen = 0u64;
+    let mut kinds = Vec::with_capacity(parts.len());
+    for p in parts {
+        let start = p.dfa.start();
+        if p.dfa.num_states() != 2 || p.dfa.is_accepting(start) {
+            return None;
+        }
+        let mut mask = 0u64;
+        for sym in 0..ALPHABET as u8 {
+            let to = p.dfa.step(start, sym);
+            if to == start || p.dfa.step(1 - start, sym) != DEAD {
+                return None;
+            }
+            mask |= ((to != DEAD) as u64) << sym;
+        }
+        if seen & mask != 0 {
+            return None;
+        }
+        seen |= mask;
+        kinds.push((mask, p.count));
+    }
+    Some(kinds)
+}
+
 pub fn build_anagram(parts: Vec<Nfa>, limits: &Limits, position: usize) -> Result<Dfa, ExprError> {
     if parts.is_empty() {
         return Ok(Dfa::from_nfa(&Nfa::epsilon()));
@@ -81,6 +172,10 @@ pub fn build_anagram(parts: Vec<Nfa>, limits: &Limits, position: usize) -> Resul
                 return Ok(Dfa::empty());
             }
         }
+    }
+    if let Some(kinds) = as_letter_kinds(&unique) {
+        let dfa = build_letter_pool(&kinds, 0, PoolMode::Exact, limits, position)?;
+        return Ok(if spacey { dfa.with_free_spaces() } else { dfa });
     }
     for p in unique.iter_mut() {
         p.has_out =

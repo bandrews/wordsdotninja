@@ -94,8 +94,10 @@ Fixing any of these would mean rebuilding them.
   says "limit reached". For example `123454321` runs out before reaching
   *rotavator* on Wikipedia, but finishes with phrases turned off, or on
   12Dicts.
-- **Anagrams of more than 18 different letters** are refused as too complex.
-  Repeated letters add much less, so long phrases are usually fine.
+- **Very large anagrams** are refused as too complex. The limit is 20
+  different letters; repeated ones add much less, so most phrases of up to 25
+  letters or so fit. It is lower if the anagram is combined with a template or
+  another pattern, or contains choice lists that overlap.
 - **Letter variables inside parentheses** can't be used together with `&`,
   `!` or a template;anagram inside the same parentheses, as in `(1* & *1)2`.
   This is an error, not a wrong answer. Outside parentheses there is no such

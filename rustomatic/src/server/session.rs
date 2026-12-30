@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tokio::sync::Mutex as AsyncMutex;
+
 use crate::expr::{compile_with_limits, Limits};
 use crate::index::Index;
 use crate::search::{ExprFilter, SearchDriver, SearchResult, DEFAULT_RESTART};
@@ -86,8 +88,23 @@ impl Driver {
     }
 }
 
+/// A session as shared between requests. Whoever holds the lock may be
+/// compiling or searching for seconds, so it has to be awaited, not blocked
+/// on, and before taking one of the server's search slots.
+pub type SharedSession = Arc<AsyncMutex<Session>>;
+
+/// What it takes to start a search that nobody has started yet.
+struct Pending {
+    index: Arc<Index>,
+    key: SessionKey,
+    limits: Limits,
+    max_memory: usize,
+}
+
 /// A search in progress (or finished), owning its driver until it stops.
 pub struct Session {
+    /// Set until the query is compiled, which the first `advance` does.
+    pending: Option<Pending>,
     driver: Option<Driver>,
     balance: Option<Balance>,
     /// Remarks on how the query was interpreted, for the user.
@@ -111,10 +128,10 @@ impl Session {
     /// Compile the query and set up the driver. Compilation errors become a
     /// stopped session carrying the error.
     pub fn new(index: Arc<Index>, query: &str, limits: &Limits) -> Session {
-        // Require a trailing space so matches are complete words.
-        match compile_with_limits(&format!("({}) ", query), limits) {
+        match compile_with_limits(query, limits) {
             Ok(dfa) => {
-                let filter = ExprFilter::new(&dfa);
+                // Require a trailing space so matches are complete words.
+                let filter = ExprFilter::from(dfa.followed_by_space());
                 Session::searching(Driver::Expr(SearchDriver::new(index, filter, DEFAULT_RESTART)))
             }
             Err(e) => Session::failed(format!("can't parse \"{}\": {}", query, e)),
@@ -135,7 +152,7 @@ impl Session {
                 // TEA looks things up in a dictionary, so unlike Nutrimatic
                 // it never restarts to assemble phrases of its own.
                 let driver = match tea.compiled {
-                    Compiled::Dfa(dfa) => Driver::Expr(SearchDriver::new(index, ExprFilter::new(&dfa), 0.0)),
+                    Compiled::Dfa(dfa) => Driver::Expr(SearchDriver::new(index, ExprFilter::from(dfa), 0.0)),
                     Compiled::Vars(filter) => Driver::Vars(SearchDriver::new(index, filter, 0.0)),
                 };
                 Session { balance: tea.balance, notes: tea.notes, ..Session::searching(driver) }
@@ -144,9 +161,10 @@ impl Session {
         }
     }
 
-    fn searching(driver: Driver) -> Session {
+    fn empty() -> Session {
         Session {
-            driver: Some(driver),
+            pending: None,
+            driver: None,
             balance: None,
             notes: Vec::new(),
             results: Vec::new(),
@@ -156,31 +174,39 @@ impl Session {
         }
     }
 
-    fn failed(message: String) -> Session {
-        Session {
-            driver: None,
-            balance: None,
-            notes: Vec::new(),
-            results: Vec::new(),
-            stop: Some(Stop::Error(message)),
-            steps: 0,
-            elapsed: Duration::ZERO,
-        }
+    fn searching(driver: Driver) -> Session {
+        Session { driver: Some(driver), ..Session::empty() }
     }
 
-    /// Start the session `key` describes.
-    pub fn for_key(index: Arc<Index>, key: &SessionKey, limits: &Limits, max_memory: usize) -> Session {
-        match &key.syntax {
-            Syntax::Nutrimatic => Session::new(index, &key.query, limits),
-            Syntax::Tea(options) => Session::new_tea(index, &key.query, options, limits, max_memory),
+    fn failed(message: String) -> Session {
+        Session { stop: Some(Stop::Error(message)), ..Session::empty() }
+    }
+
+    /// The session `key` describes. This returns at once; compiling the
+    /// query, which can take seconds, is left to the first
+    /// [`Session::advance`].
+    pub fn for_key(index: Arc<Index>, key: SessionKey, limits: &Limits, max_memory: usize) -> Session {
+        Session { pending: Some(Pending { index, key, limits: limits.clone(), max_memory }), ..Session::empty() }
+    }
+
+    fn compile_pending(&mut self) {
+        if let Some(Pending { index, key, limits, max_memory }) = self.pending.take() {
+            *self = match &key.syntax {
+                Syntax::Nutrimatic => Session::new(index, &key.query, &limits),
+                Syntax::Tea(options) => Session::new_tea(index, &key.query, options, &limits, max_memory),
+            };
         }
     }
 
     /// Advance until at least `wanted` results exist, the search stops, the
     /// step budget `max_steps` is reached, or `time_limit` of *this call*
     /// elapses. `max_memory` bounds the driver's working set.
+    ///
+    /// This is where all of a query's work happens, so call it from a thread
+    /// that may block.
     pub fn advance(&mut self, wanted: usize, max_steps: u64, time_limit: Duration, max_memory: usize) {
         let started = Instant::now();
+        self.compile_pending();
         let Some(driver) = self.driver.as_mut() else { return };
         const CHUNK: u64 = 20_000;
         let mut next_check = driver.steps() + CHUNK;
@@ -251,7 +277,7 @@ fn trim_spaces(text: &[u8]) -> &[u8] {
 }
 
 struct Entry {
-    session: Arc<Mutex<Session>>,
+    session: SharedSession,
     last_used: u64,
 }
 
@@ -277,8 +303,9 @@ impl SessionCache {
         }
     }
 
-    /// Fetch the session for `key`, or create it with `make`.
-    pub fn get_or_create<F: FnOnce() -> Session>(&self, key: SessionKey, make: F) -> Arc<Mutex<Session>> {
+    /// Fetch the session for `key`, or create it with `make`, which must be
+    /// quick: the whole cache is locked meanwhile.
+    pub fn get_or_create<F: FnOnce() -> Session>(&self, key: SessionKey, make: F) -> SharedSession {
         let mut inner = self.inner.lock().unwrap();
         inner.tick += 1;
         let tick = inner.tick;
@@ -295,7 +322,7 @@ impl SessionCache {
                 None => break,
             }
         }
-        let session = Arc::new(Mutex::new(make()));
+        let session = Arc::new(AsyncMutex::new(make()));
         inner.entries.insert(key, Entry { session: session.clone(), last_used: tick });
         session
     }

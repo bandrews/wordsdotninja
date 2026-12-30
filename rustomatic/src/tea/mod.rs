@@ -44,12 +44,6 @@ use parse::{Expr, Item, Pattern, Punctuation};
 /// The most a macro may expand to, in bytes.
 const MAX_MACRO: usize = 200;
 
-/// Largest automaton a pattern may need. An anagram needs a state for
-/// every combination of its different letters, so this allows 18 of them.
-/// Compiling happens before a search's own limits apply, and anything bigger
-/// would take many seconds and over a gigabyte.
-const MAX_STATES: usize = 300_000;
-
 /// Settings from TEA's own options dialog and search window.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TeaOptions {
@@ -132,8 +126,7 @@ pub fn compile_tea(
     let (expr, punctuation) = parse::parse(pattern, &options.macro_at, &options.macro_hash)
         .map_err(|e| TeaError { message: e.message, position: Some(e.position) })?;
     // The compiler works on the syntax tree and has no positions to report.
-    let limits = Limits { max_states: limits.max_states.min(MAX_STATES) };
-    let compiled = compile::Compiler { limits: &limits, options, filter_memory }
+    let compiled = compile::Compiler { limits, options, filter_memory }
         .compile(&expr)
         .map_err(|e: ExprError| TeaError::general(e.message))?;
     Ok(TeaQuery { compiled, notes: notes(punctuation), balance: Balance::of(&expr) })

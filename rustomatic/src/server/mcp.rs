@@ -154,10 +154,12 @@ async fn run_search(state: &Arc<AppState>, args: &SearchArgs) -> Result<Value, (
         state.dictionary(&args.dictionary).ok_or((-32602, format!("Unknown dictionary: {}", args.dictionary)))?;
     let index = dict.index.clone().ok_or((-32000, format!("Dictionary file not found: {}", dict.info.name)))?;
     let key = SessionKey { dictionary: args.dictionary.clone(), query: query.to_string(), syntax: Syntax::Nutrimatic };
-    let limits = state.limits.clone();
-    let session = state.sessions.get_or_create(key.clone(), || Session::new(index, query, &limits));
+    let session = state.sessions.get_or_create(key.clone(), || {
+        Session::for_key(index, key.clone(), &state.limits, state.config.max_search_memory)
+    });
 
-    // Only results with score >= 1.0 count; fetch pages until enough.
+    // As in the search route: wait for the session before taking a permit.
+    let mut s = session.lock_owned().await;
     let permit =
         state.semaphore.clone().acquire_owned().await.map_err(|_| (-32000, "server shutting down".to_string()))?;
     let max_steps = state.config.max_computation;
@@ -166,7 +168,7 @@ async fn run_search(state: &Arc<AppState>, args: &SearchArgs) -> Result<Value, (
     let max_results = args.max_results;
     let hits = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let mut s = session.lock().unwrap();
+        // Only results with score >= 1.0 count; fetch pages until enough.
         let mut wanted = max_results;
         loop {
             s.advance(wanted, max_steps, time_limit, max_memory);

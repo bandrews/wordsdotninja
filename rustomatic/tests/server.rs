@@ -366,6 +366,46 @@ async fn mcp_manifest_and_rpc() {
     assert_eq!(status, StatusCode::ACCEPTED);
 }
 
+/// Compiling a big anagram takes a while (here, a few hundred milliseconds in
+/// a release build). Nothing else may have to wait for it. The test runtime
+/// has a single thread, so any compiling done outside the blocking pool, and
+/// any lock held meanwhile, shows up as the other requests finishing last.
+#[tokio::test]
+async fn slow_compiles_do_not_hold_up_other_requests() {
+    let (app, _dir) = app();
+    let slow = |uri: &'static str| {
+        let app = app.clone();
+        tokio::spawn(async move { get_json(&app, uri).await })
+    };
+    // Two of the same, which is as many searches as may run at once: the
+    // second has to wait for the first without using up the other slot.
+    let first = slow("/search?q=%3Cabcdefghijklmnop%3E");
+    let second = slow("/search?q=%3Cabcdefghijklmnop%3E&limit=10");
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+
+    let (_, json) = get_json(&app, "/search?q=%3Clisten%3E").await;
+    assert_eq!(json["results"].as_array().unwrap().len(), 5);
+    let (_, json) = post_json(
+        &app,
+        "/mcp",
+        serde_json::json!({"jsonrpc": "2.0", "method": "nutrimatic_search", "id": 1, "params": {"pattern": "c_t"}}),
+    )
+    .await;
+    assert!(json["result"]["content"][0]["text"].as_str().unwrap().starts_with("Found 3"));
+    // This is also what Kubernetes checks to see whether we are alive.
+    let (status, _) = get_json(&app, "/health").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!first.is_finished() && !second.is_finished(), "the quick requests had to wait for the slow ones");
+
+    for response in [first.await.unwrap(), second.await.unwrap()] {
+        assert_eq!(response.0, StatusCode::OK);
+        assert_eq!(response.1["error"], Value::Null);
+    }
+    // They shared one session, so it was only compiled once.
+    let (_, json) = get_json(&app, "/health").await;
+    assert_eq!(json["sessions_cached"], 3);
+}
+
 #[tokio::test]
 async fn session_cache_evicts_oldest() {
     let (app, _dir) = app();

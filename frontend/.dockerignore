@@ -1,0 +1,3 @@
+# npm install runs in the image; the host's copies may be for another platform.
+node_modules/
+build/
