@@ -6,6 +6,8 @@
 
 # Compiled binaries
 bin/
+# But rustomatic/src/bin is Rust source, not build output
+!rustomatic/src/bin/
 *.o
 *.a
 *.so
