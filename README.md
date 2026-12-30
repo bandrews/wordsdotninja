@@ -300,11 +300,16 @@ docker login
 scripts/deploy.sh
 ```
 
-This builds the images, pushes them to Docker Hub, and restarts the
-deployments once every image is there. It shows what it is about to do and
-asks first. Run it with `--help` for the options, or `--dry-run` to only see
-the commands. It doesn't apply changes to the manifests in `k8s/`; for those,
-see [below](#deploy-to-k3s).
+This builds the images, pushes them to Docker Hub, and once every image is
+there, releases them and waits for the new pods. It shows what it is about to
+do and asks first. Run it with `--help` for the options, or `--dry-run` to only
+see the commands.
+
+words.ninja itself runs from the manifests in the server-config repository
+(`apps/wordsninja`), which Argo CD applies; change those there. Its Image
+Updater rolls out `api` and `frontend` when their `latest` tag moves, so
+pushing `latest` by hand, as below, also deploys them. The manifests in `k8s/`
+are for setting up a cluster of your own.
 
 ### Build and push images by hand
 
