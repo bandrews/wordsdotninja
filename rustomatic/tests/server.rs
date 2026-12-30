@@ -89,13 +89,22 @@ async fn health_and_dictionaries() {
     let dicts = json["dictionaries"].as_array().unwrap();
     assert_eq!(dicts.len(), 3);
     let wiki = dicts.iter().find(|d| d["id"] == "wikipedia").unwrap();
-    assert_eq!(wiki["default"], true);
+    assert_eq!(wiki["default"], false);
     assert_eq!(wiki["available"], true);
     assert_eq!(wiki["name"], "Wikipedia");
     assert_eq!(wiki["scale_mapping"]["thresholds"].as_array().unwrap().len(), 10);
     let custom = dicts.iter().find(|d| d["id"] == "custom").unwrap();
     assert_eq!(custom["default"], false);
     assert!(custom["scale_mapping"]["thresholds"].is_array());
+
+    // The dictionary advertised as the default is the one that's used.
+    let default: Vec<&Value> = dicts.iter().filter(|d| d["default"] == true).map(|d| &d["id"]).collect();
+    assert_eq!(default, ["12dicts"]);
+    let (_, json) = get_json(&app, "/search?q=cat").await;
+    assert_eq!(json["dictionary"], "12dicts");
+    let (_, json) =
+        post_json(&app, "/mcp", serde_json::json!({"jsonrpc": "2.0", "method": "tools/list", "id": 1})).await;
+    assert_eq!(json["result"]["tools"][0]["inputSchema"]["properties"]["dictionary"]["default"], "12dicts");
 }
 
 #[tokio::test]

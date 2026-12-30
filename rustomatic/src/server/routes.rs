@@ -13,7 +13,7 @@ use futures::stream::Stream;
 use serde::{Deserialize, Serialize};
 
 use super::session::{Hit, Session, SessionKey, Stop, Syntax};
-use super::{AppState, DictionaryInfo};
+use super::{AppState, DictionaryInfo, DEFAULT_DICTIONARY};
 use crate::tea::TeaOptions;
 
 pub fn router() -> Router<Arc<AppState>> {
@@ -79,7 +79,7 @@ pub struct SearchParams {
 }
 
 fn default_dictionary() -> String {
-    "wikipedia".into()
+    DEFAULT_DICTIONARY.into()
 }
 
 fn default_limit() -> usize {

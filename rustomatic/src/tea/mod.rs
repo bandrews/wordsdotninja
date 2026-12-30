@@ -39,10 +39,16 @@ use crate::expr::{ExprError, Limits};
 pub use compile::Compiled;
 pub use filter::VarFilter;
 
-use parse::{Expr, Item, Punctuation};
+use parse::{Expr, Item, Pattern, Punctuation};
 
 /// The most a macro may expand to, in bytes.
 const MAX_MACRO: usize = 200;
+
+/// Largest automaton a pattern may need. An anagram needs a state for
+/// every combination of its different letters, so this allows 18 of them.
+/// Compiling happens before a search's own limits apply, and anything bigger
+/// would take many seconds and over a gigabyte.
+const MAX_STATES: usize = 300_000;
 
 /// Settings from TEA's own options dialog and search window.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -126,7 +132,8 @@ pub fn compile_tea(
     let (expr, punctuation) = parse::parse(pattern, &options.macro_at, &options.macro_hash)
         .map_err(|e| TeaError { message: e.message, position: Some(e.position) })?;
     // The compiler works on the syntax tree and has no positions to report.
-    let compiled = compile::Compiler { limits, options, filter_memory }
+    let limits = Limits { max_states: limits.max_states.min(MAX_STATES) };
+    let compiled = compile::Compiler { limits: &limits, options, filter_memory }
         .compile(&expr)
         .map_err(|e: ExprError| TeaError::general(e.message))?;
     Ok(TeaQuery { compiled, notes: notes(punctuation), balance: Balance::of(&expr) })
@@ -157,19 +164,13 @@ pub struct Balance {
 
 impl Balance {
     /// The balance for the first anagram every answer has to match, if it
-    /// makes sense: letters stood for by variables or inside subpatterns
-    /// can't be said to be given.
+    /// makes sense: there's no telling which letters are given if some are
+    /// variables or depend on logic inside a subpattern.
     fn of(expr: &Expr) -> Option<Balance> {
         match expr {
             Expr::Pattern(p) => {
                 let mut given = [0; 26];
-                for item in p.anagram.as_ref()? {
-                    match item {
-                        Item::Letters(set) if set.count_ones() == 1 => given[set.trailing_zeros() as usize] += 1,
-                        Item::Letters(_) | Item::Wild => {}
-                        _ => return None,
-                    }
-                }
+                count_given(p.anagram.as_ref()?, &mut given)?;
                 Some(Balance { given }).filter(|b| b.given != [0; 26])
             }
             Expr::And(es) => es.iter().find_map(Balance::of),
@@ -195,6 +196,23 @@ impl Balance {
         let parts: Vec<String> = [side(1), side(-1)].into_iter().filter(|s| !s.is_empty()).collect();
         Some(parts.join(" ")).filter(|s| !s.is_empty())
     }
+}
+
+/// Count the letters that are spelled out in `items`.
+fn count_given(items: &[Item], given: &mut [i32; 26]) -> Option<()> {
+    for item in items {
+        match item {
+            Item::Letters(set) if set.count_ones() == 1 => given[set.trailing_zeros() as usize] += 1,
+            Item::Letters(_) | Item::Wild | Item::Break | Item::Apostrophe => {}
+            Item::Var(_) => return None,
+            Item::Group(e) => match e.as_ref() {
+                Expr::Pattern(Pattern { template: Some(items), anagram: None })
+                | Expr::Pattern(Pattern { template: None, anagram: Some(items) }) => count_given(items, given)?,
+                _ => return None,
+            },
+        }
+    }
+    Some(())
 }
 
 #[cfg(test)]

@@ -44,13 +44,16 @@ CPU_LIMIT = int(os.getenv("NUTRIMATIC_CPU_LIMIT", "30"))
 MEMORY_LIMIT = int(os.getenv("NUTRIMATIC_MEMORY_LIMIT", "2147483648"))  # 2GB
 FIND_EXPR_BINARY = os.getenv("NUTRIMATIC_FIND_EXPR", "find-expr")
 
+# The dictionary searched when a request doesn't name one
+DEFAULT_DICTIONARY = "12dicts"
+
 # Dictionary configuration with logarithmic scale mapping
 DICTIONARIES = {
     "wikipedia": {
         "name": "Wikipedia",
         "description": "Large comprehensive dictionary from Wikipedia text",
         "file": "/data/wikipedia.index",
-        "default": True,
+        "default": DEFAULT_DICTIONARY == "wikipedia",
         "scale_mapping": {
             # Wikipedia score ranges - logarithmic mapping to 1-10 dots
             "thresholds": [1, 10, 50, 100, 500, 1000, 2000, 5000, 10000, 50000],
@@ -61,7 +64,7 @@ DICTIONARIES = {
         "name": "12Dicts",
         "description": "Curated word list with high-quality entries",
         "file": "/data/12dicts.index",
-        "default": False,
+        "default": DEFAULT_DICTIONARY == "12dicts",
         "scale_mapping": {
             # 12dicts score ranges - logarithmic mapping to 1-10 dots
             "thresholds": [0.1, 0.5, 1, 2, 5, 10, 15, 25, 35, 45],
@@ -202,7 +205,7 @@ async def get_dictionaries():
 @app.get("/search", response_model=SearchResponse)
 async def search(
     q: str = Query(..., description="Search pattern"),
-    dictionary: str = Query("wikipedia", description="Dictionary to search"),
+    dictionary: str = Query(DEFAULT_DICTIONARY, description="Dictionary to search"),
     limit: int = Query(100, ge=1, le=1000, description="Maximum number of results"),
     offset: int = Query(0, ge=0, description="Result offset for pagination"),
     max_computation: int = Query(MAX_COMPUTATION, description="Maximum computation limit")
@@ -266,7 +269,7 @@ async def search(
 @app.get("/search/stream")
 async def search_stream(
     q: str = Query(..., description="Search pattern"),
-    dictionary: str = Query("wikipedia", description="Dictionary to search"),
+    dictionary: str = Query(DEFAULT_DICTIONARY, description="Dictionary to search"),
     max_computation: int = Query(MAX_COMPUTATION, description="Maximum computation limit")
 ):
     """
@@ -395,7 +398,7 @@ TIPS:
 # Model for parameters of the nutrimatic_search tool
 class NutrimaticSearchParams(BaseModel):
     pattern: str
-    dictionary: Optional[str] = Field("wikipedia", description="Dictionary to search.", pattern="^(wikipedia|12dicts)$")
+    dictionary: Optional[str] = Field(DEFAULT_DICTIONARY, description="Dictionary to search.", pattern="^(wikipedia|12dicts)$")
     max_results: Optional[int] = Field(10, ge=1, le=100, description="Maximum number of results (1-100).")
 
 # Models for JSON-RPC 2.0
@@ -500,7 +503,7 @@ async def get_mcp_manifest_for_service():
                         "dictionary": {
                             "type": "string",
                             "enum": ["wikipedia", "12dicts"],
-                            "default": "wikipedia",
+                            "default": DEFAULT_DICTIONARY,
                             "description": "Dictionary ('wikipedia' or '12dicts')."
                         },
                         "max_results": {
@@ -703,7 +706,7 @@ async def handle_mcp_rpc(request_data: JsonRpcRequest):
                         "dictionary": {
                             "type": "string",
                             "enum": ["wikipedia", "12dicts"],
-                            "default": "wikipedia",
+                            "default": DEFAULT_DICTIONARY,
                             "description": "Dictionary ('wikipedia' or '12dicts')."
                         },
                         "max_results": {

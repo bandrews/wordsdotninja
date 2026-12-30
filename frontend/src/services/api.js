@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { getBackend, recordPerf, TEA_BACKEND } from './settings';
 import { teaToParams } from './tea';
+import { DEFAULT_DICTIONARY } from './dictionary';
 
 // The backend (and therefore the base URL, /api or /api-legacy) is chosen
 // per request from the user's settings, so switching backends in the
@@ -82,7 +83,7 @@ export const getDictionaries = async () => {
  * Rust backend understands those, so it is used whatever the settings say.
  */
 export const searchPatterns = async (
-  query, limit = 50, offset = 0, maxComputation = 1000000, dictionary = 'wikipedia', tea = null
+  query, limit = 50, offset = 0, maxComputation = 1000000, dictionary = DEFAULT_DICTIONARY, tea = null
 ) => {
   const backend = tea ? TEA_BACKEND : getBackend();
   const started = performance.now();
@@ -152,7 +153,7 @@ export const searchPatterns = async (
  * Note: This would typically use Server-Sent Events or WebSockets
  * For now, we'll use the paginated API
  */
-export const searchPatternsStreaming = async function* (query, maxComputation = 1000000, dictionary = 'wikipedia') {
+export const searchPatternsStreaming = async function* (query, maxComputation = 1000000, dictionary = DEFAULT_DICTIONARY) {
   let offset = 0;
   const limit = 50;
   let hasMore = true;

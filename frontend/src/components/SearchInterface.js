@@ -20,11 +20,7 @@ import TeaBar from './TeaBar';
 import { searchPatterns, getDictionaries } from '../services/api';
 import { getSettings, subscribeSettings, updateSettings } from '../services/settings';
 import { initialTea, setTeaParams } from '../services/tea';
-
-// Helper to get/set dictionary preference from localStorage
-const DICT_PREF_KEY = 'nutrimatic-dictionary';
-const getSavedDictionary = () => localStorage.getItem(DICT_PREF_KEY) || 'wikipedia';
-const saveDictionary = (dict) => localStorage.setItem(DICT_PREF_KEY, dict);
+import { DEFAULT_DICTIONARY, getPageDictionary, saveDictionary } from '../services/dictionary';
 
 function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateChange, externalDictionary, onTeaActiveChange }) {
   const [query, setQuery] = useState('');
@@ -35,11 +31,7 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
   const [teaPreference, setTeaPreference] = useState(getSettings().tea);
   // The search whose results are showing, for fetching more of them.
   const shownSearch = useRef({ query: '', tea: null });
-  const [selectedDictionary, setSelectedDictionary] = useState(() => {
-    // Priority: URL param > localStorage > default
-    const urlDict = new URLSearchParams(window.location.search).get('dict');
-    return urlDict || getSavedDictionary();
-  });
+  const [selectedDictionary, setSelectedDictionary] = useState(getPageDictionary);
   const [dictionaries, setDictionaries] = useState([]);
   const [dictionariesLoading, setDictionariesLoading] = useState(true);
   const [results, setResults] = useState([]);
@@ -106,9 +98,7 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
       setDictionaries(response.dictionaries);
 
       // Validate saved dictionary exists, otherwise use default
-      const savedDict = getSavedDictionary();
-      const urlDict = new URLSearchParams(window.location.search).get('dict');
-      const targetDict = urlDict || savedDict;
+      const targetDict = getPageDictionary();
 
       const dictExists = response.dictionaries.find(d => d.id === targetDict && d.available);
       if (!dictExists) {
@@ -136,7 +126,7 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
   const executeSearchFromURL = useCallback(async () => {
     const urlParams = new URLSearchParams(window.location.search);
     const urlQuery = urlParams.get('q') || '';
-    const urlDict = urlParams.get('dict') || 'wikipedia';
+    const urlDict = getPageDictionary();
     const urlTea = initialTea(getSettings().tea);
 
     // Update input field to match URL
@@ -654,8 +644,10 @@ function SearchInterface({ onSearchPerformed, isLandingPage, onDictionaryStateCh
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
             {searchStats?.computationLimitReached
-              ? 'The search reached its limit before finding any, so there may still be some. Try the 12Dicts dictionary or a more specific pattern.'
+              ? 'The search reached its limit before finding any, so there may still be some. Try a smaller dictionary or a more specific pattern.'
               : 'Try a different pattern or check the quick reference for syntax examples.'}
+            {!searchStats?.computationLimitReached && selectedDictionary === DEFAULT_DICTIONARY
+              && ' The Wikipedia dictionary is much larger and has more names and phrases.'}
           </Typography>
         </Paper>
       )}

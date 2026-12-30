@@ -16,6 +16,7 @@ import TeaGuidePage from './components/TeaGuidePage';
 import Footer from './components/Footer';
 import { getSettings } from './services/settings';
 import { initialTea } from './services/tea';
+import { getPageDictionary, saveDictionary } from './services/dictionary';
 
 // Create Material-UI theme with tighter spacing
 const theme = createTheme({
@@ -83,11 +84,7 @@ function SearchPage() {
     dictionaries: [],
     dictionariesLoading: true
   });
-  const [selectedDictionary, setSelectedDictionary] = useState(() => {
-    // Initialize from URL or localStorage
-    const urlDict = new URLSearchParams(window.location.search).get('dict');
-    return urlDict || localStorage.getItem('nutrimatic-dictionary') || 'wikipedia';
-  });
+  const [selectedDictionary, setSelectedDictionary] = useState(getPageDictionary);
 
   // Listen for browser back/forward navigation
   useEffect(() => {
@@ -129,7 +126,7 @@ function SearchPage() {
   // Called by Header when user changes dictionary on mobile
   const handleHeaderDictionaryChange = (newDictionary) => {
     setSelectedDictionary(newDictionary);
-    localStorage.setItem('nutrimatic-dictionary', newDictionary);
+    saveDictionary(newDictionary);
   };
 
   // Initial landing page layout

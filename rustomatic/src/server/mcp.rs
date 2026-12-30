@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::session::{Session, SessionKey, Stop, Syntax};
-use super::AppState;
+use super::{AppState, DEFAULT_DICTIONARY};
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new().route("/mcp", get(manifest).post(rpc))
@@ -68,7 +68,7 @@ fn tool_definition(state: &AppState) -> Value {
             "type": "object",
             "properties": {
                 "pattern": {"type": "string", "description": "The search pattern (e.g., '<listen>', 'c*t')."},
-                "dictionary": {"type": "string", "enum": ids, "default": "wikipedia", "description": "Dictionary to search."},
+                "dictionary": {"type": "string", "enum": ids, "default": DEFAULT_DICTIONARY, "description": "Dictionary to search."},
                 "max_results": {"type": "integer", "default": 10, "minimum": 1, "maximum": 100, "description": "Max results (1-100)."}
             },
             "required": ["pattern"]
@@ -135,7 +135,7 @@ struct SearchArgs {
 }
 
 fn default_dictionary() -> String {
-    "wikipedia".into()
+    DEFAULT_DICTIONARY.into()
 }
 
 fn default_max_results() -> usize {

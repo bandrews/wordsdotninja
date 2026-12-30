@@ -181,7 +181,7 @@ curl https://api.words.ninja/dictionaries
       "id": "wikipedia",
       "name": "Wikipedia",
       "description": "Large comprehensive dictionary from Wikipedia text",
-      "default": true,
+      "default": false,
       "available": true,
       "scale_mapping": {...}
     },
@@ -189,7 +189,7 @@ curl https://api.words.ninja/dictionaries
       "id": "12dicts",
       "name": "12Dicts",
       "description": "Curated word list with high-quality entries",
-      "default": false,
+      "default": true,
       "available": true,
       "scale_mapping": {...}
     }
@@ -206,7 +206,7 @@ GET /search?q=<pattern>&dictionary=<dict>&limit=<n>&offset=<n>
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `q` | string | required | Search pattern |
-| `dictionary` | string | `wikipedia` | Dictionary: `wikipedia` or `12dicts` |
+| `dictionary` | string | `12dicts` | Dictionary: `12dicts` or `wikipedia` |
 | `limit` | int | 100 | Max results (1-1000) |
 | `offset` | int | 0 | Pagination offset |
 | `syntax` | string | `nutrimatic` | `tea` to use [TEA syntax](docs/tea-syntax.md), which has further options |
@@ -214,10 +214,10 @@ GET /search?q=<pattern>&dictionary=<dict>&limit=<n>&offset=<n>
 **Example:**
 ```bash
 # Find anagrams of "listen"
-curl 'https://api.words.ninja/search?q=<listen>&limit=10'
+curl 'https://api.words.ninja/search?q=<listen>&dictionary=wikipedia&limit=10'
 
 # 5-letter words matching _a_e_
-curl 'https://api.words.ninja/search?q=_a_e_&dictionary=12dicts&limit=20'
+curl 'https://api.words.ninja/search?q=_a_e_&limit=20'
 ```
 
 **Response:**
@@ -246,7 +246,7 @@ Returns Server-Sent Events for real-time results. Useful for large result sets.
 
 **Example:**
 ```bash
-curl -N 'https://api.words.ninja/search/stream?q=puzz*'
+curl -N 'https://api.words.ninja/search/stream?q=puzz*&dictionary=wikipedia'
 ```
 
 **Response (SSE):**
@@ -416,7 +416,7 @@ Or for local development:
 
 **nutrimatic_search** - Search word patterns with parameters:
 - `pattern` (required): Search pattern (e.g., `<listen>`, `c*t`)
-- `dictionary`: `wikipedia` (default) or `12dicts`
+- `dictionary`: `12dicts` (default) or `wikipedia`
 - `max_results`: 1-100 (default: 10)
 
 For complete documentation, see [docs/mcp-server.md](docs/mcp-server.md).

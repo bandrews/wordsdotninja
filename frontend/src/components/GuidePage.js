@@ -39,6 +39,9 @@ const TOC_SECTIONS = [
   { id: 'challenges', title: 'Practice Challenges' },
 ];
 
+// The guide's examples describe what's in the Wikipedia dictionary.
+const searchLink = (pattern) => `/?q=${encodeURIComponent(pattern)}&dict=wikipedia`;
+
 // Pattern example component with copy and try buttons
 function PatternExample({ pattern, description, result, critical }) {
   const [copied, setCopied] = useState(false);
@@ -50,7 +53,7 @@ function PatternExample({ pattern, description, result, critical }) {
   };
 
   const handleTry = () => {
-    window.location.href = `/?q=${encodeURIComponent(pattern)}`;
+    window.location.href = searchLink(pattern);
   };
 
   return (
@@ -302,7 +305,12 @@ function GuidePage() {
               </Typography>
               <Typography paragraph>
                 words.ninja uses <strong>Nutrimatic</strong>, a powerful pattern-matching engine
-                that searches through Wikipedia text to find words and phrases matching your pattern.
+                that searches a dictionary for words and phrases matching your pattern.
+              </Typography>
+              <Typography paragraph>
+                It starts with <strong>12Dicts</strong>, a curated word list. Switch to{' '}
+                <strong>Wikipedia</strong>, next to the search box, for a much larger dictionary with
+                names, rare words and stretches of real text. The examples in this guide use Wikipedia.
               </Typography>
               <Typography paragraph>
                 All text is normalized to lowercase letters (a-z), digits (0-9), and spaces.
@@ -732,7 +740,7 @@ function ChallengeCard({ number, difficulty, challenge, hint, solution }) {
   const handleTryQuery = (e) => {
     e.preventDefault();
     if (userQuery.trim()) {
-      window.open(`/?q=${encodeURIComponent(userQuery)}`, '_blank');
+      window.open(searchLink(userQuery), '_blank');
     }
   };
 
@@ -818,7 +826,7 @@ function ChallengeCard({ number, difficulty, challenge, hint, solution }) {
             </IconButton>
             <IconButton
               size="small"
-              onClick={() => window.open(`/?q=${encodeURIComponent(solution)}`, '_blank')}
+              onClick={() => window.open(searchLink(solution), '_blank')}
               title="Try it in new tab"
               color="primary"
             >

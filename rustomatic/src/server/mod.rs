@@ -107,13 +107,15 @@ impl AppState {
     }
 }
 
-fn known_dictionaries() -> Vec<(&'static str, &'static str, &'static str, bool, ScaleMapping)> {
+/// The dictionary searched when a request doesn't name one.
+pub const DEFAULT_DICTIONARY: &str = "12dicts";
+
+fn known_dictionaries() -> Vec<(&'static str, &'static str, &'static str, ScaleMapping)> {
     vec![
         (
             "wikipedia",
             "Wikipedia",
             "Large comprehensive dictionary from Wikipedia text",
-            true,
             ScaleMapping {
                 thresholds: vec![1.0, 10.0, 50.0, 100.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 50000.0],
                 max_expected: 100000.0,
@@ -123,7 +125,6 @@ fn known_dictionaries() -> Vec<(&'static str, &'static str, &'static str, bool, 
             "12dicts",
             "12Dicts",
             "Curated word list with high-quality entries",
-            false,
             ScaleMapping {
                 thresholds: vec![0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 25.0, 35.0, 45.0],
                 max_expected: 50.0,
@@ -137,7 +138,7 @@ fn known_dictionaries() -> Vec<(&'static str, &'static str, &'static str, bool, 
 /// metadata.
 pub fn load_dictionaries(data_dir: &Path) -> Vec<Dictionary> {
     let mut out = Vec::new();
-    for (id, name, description, default, scale) in known_dictionaries() {
+    for (id, name, description, scale) in known_dictionaries() {
         let file = data_dir.join(format!("{}.index", id));
         let index = open_or_warn(&file);
         out.push(Dictionary {
@@ -145,7 +146,7 @@ pub fn load_dictionaries(data_dir: &Path) -> Vec<Dictionary> {
                 id: id.to_string(),
                 name: name.to_string(),
                 description: description.to_string(),
-                default,
+                default: id == DEFAULT_DICTIONARY,
                 available: index.is_some(),
                 scale_mapping: scale,
             },

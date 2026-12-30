@@ -113,7 +113,8 @@ impl Compiler<'_> {
             return Ok(Dfa::empty());
         }
         // Spaces loop on every state, except that from an accepting one they
-        // lead to a copy of it, and only those copies accept.
+        // lead to a copy of it, and only those copies accept. If `dry` is
+        // minimal (as everything built here is) then so is the result.
         let n = dry.num_states();
         let mut next = with_free_spaces(dry).transition_table().to_vec();
         let mut accepting = vec![false; n];
@@ -123,7 +124,7 @@ impl Compiler<'_> {
             next.extend_from_within(state * ALPHABET..(state + 1) * ALPHABET);
             accepting.push(true);
         }
-        Ok(Dfa::from_table(dry.start(), accepting, next).minimized())
+        Ok(Dfa::from_table(dry.start(), accepting, next))
     }
 
     /// Compile the part of an expression outside any subpattern. Operators

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::parse::{Pattern, ANY_LETTER};
+use super::parse::ANY_LETTER;
 use super::*;
 use crate::index::{Index, IndexWriter};
 use crate::search::{ExprFilter, SearchDriver, SearchFilter};
@@ -64,11 +64,13 @@ fn feature_table_examples() {
     check(";1122334455", &["arraigning"], &["arraignment", "aarrrriigg"]);
 }
 
-/// The worked examples in the TEA tutorial, steps 1.1 to 1.9.
+/// The worked examples in the TEA tutorial, steps 1.1 to 1.10.
 #[test]
 fn tutorial_examples() {
     check(".u...y....", &["eucalyptus"], &["eucalypts"]);
     check("?u???y????", &["eucalyptus"], &["eucalypts"]);
+    check(";poorbuilt", &["politburo"], &["politburos", "poorbuild"]);
+    check(";?printed", &["intrepid"], &["printed"]);
     check(";.printed", &["intrepid"], &["printed"]);
     check(";[ai]printed", &["intrepid"], &["printed", "printeds"]);
     check("q[^u]....", &["qwerty"], &["quaint"]);
@@ -97,6 +99,14 @@ fn tutorial_examples() {
     check("..... ... i..", &["break the ice"], &["breaks the ice", "breakthe ice", "breaktheice"]);
     check("earth* | *earth", &["earthquake", "unearth", "earth"], &["hearths"]);
     check(";*abcde & !*ed", &["abecedary", "back dates"], &["backed", "barricaded", "abcd"]);
+    // Subpatterns: an anagram inside a template, a template inside an
+    // anagram (whose letters stay together), and nesting.
+    check("(;copeis)...", &["episcopal"], &["palepisco", "episcopa"]);
+    check(";copeis...", &["episcopal", "palepisco"], &["episcopa"]);
+    check(";quarry(...)", &["reliquary"], &["relqiuary", "quarry"]);
+    check(";quarry...", &["reliquary", "relqiuary"], &["quarry"]);
+    check("(;co(pe)is)...", &["pecoisabc"], &["episcopal"]);
+    check(";q(u(;ra))y(...)", &["quarabcy", "yabcuarq"], &["qaurabcy"]);
 }
 
 #[test]
@@ -251,6 +261,9 @@ fn anagram_balances() {
     assert_eq!(balance("*;ab.", "ax").as_deref(), Some("+X -B"));
     assert_eq!(balance(";aefgiln & !*ing", "finagle"), None);
     assert_eq!(balance(";codethemorse", "the morse code"), None);
+    assert_eq!(balance(";quarry(...)", "reliquary").as_deref(), Some("+EIL"));
+    assert_eq!(balance(";quar(ry)...", "reliquary").as_deref(), Some("+EIL"));
+    assert_eq!(balance(";quar(ry|yr)...", "reliquary"), None);
     assert_eq!(balance(";1122", "noon"), None);
     assert_eq!(balance("*ing", "string"), None);
 }
@@ -286,6 +299,16 @@ fn searches_an_index() {
     assert_eq!(search(&entries, "*ice"), ["ice", "break the ice"]);
     // Entries are looked up, never strung together.
     assert_eq!(search(&entries, ";icenoon"), Vec::<String>::new());
+}
+
+#[test]
+fn huge_anagrams_are_refused() {
+    check(";abcdefghijklmnopqr", &["rqponmlkjihgfedcba"], &["abcdefghijklmnopq"]);
+    for pattern in [";abcdefghijklmnopqrst", ";abcdefghijklmnopqrst*", "*;abcdefghijklmnopqrstuvwxyz"] {
+        assert!(error(pattern).contains("too complex"));
+    }
+    // It's the different letters that count, not the length.
+    check(";thecatsatonthematthecatsat", &["the cat sat on the mat the cat sat"], &["the cat sat"]);
 }
 
 #[test]

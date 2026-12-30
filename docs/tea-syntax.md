@@ -35,6 +35,7 @@ are from the 12Dicts dictionary.
 | Punctuation | `...-..-.....` | fly by night ([see below](#limits-set-by-the-dictionaries)) |
 | Macros (`@` vowel, `#` consonant) | `*@@@@@*` | queueing (TEA's example, *miaoued*, isn't in the dictionaries) |
 | Subpattern | `p*(;kea)*t` | parakeet |
+| Subpattern in an anagram (stays in one piece) | `;quarry(...)` | reliquary |
 | Logic (`&`, `\|`, `!`) | `;aefgiln & !*ing` | finagle |
 | Cryptogram (letter variables `0`-`9`) | `.112.....12` | coordinator |
 | Palindrome | `123454321` | rotavator |
@@ -93,6 +94,8 @@ Fixing any of these would mean rebuilding them.
   says "limit reached". For example `123454321` runs out before reaching
   *rotavator* on Wikipedia, but finishes with phrases turned off, or on
   12Dicts.
+- **Anagrams of more than 18 different letters** are refused as too complex.
+  Repeated letters add much less, so long phrases are usually fine.
 - **Letter variables inside parentheses** can't be used together with `&`,
   `!` or a template;anagram inside the same parentheses, as in `(1* & *1)2`.
   This is an error, not a wrong answer. Outside parentheses there is no such
@@ -107,10 +110,10 @@ filters for proper names and hyphenated words.
 
 ## Interpretations
 
-This was written from TEA's feature table and tutorial steps 1.1 and 1.3 to
-1.9. The tutorial steps on anagrams (1.2) and subpatterns (1.10), and TEA's
-help file, weren't available, so a few details are the most sensible reading
-rather than known behaviour:
+This was written from TEA's feature table and the ten steps of its pattern
+tutorial, whose examples are all in the tests. They don't cover everything,
+and TEA's help file wasn't available, so a few details are the most sensible
+reading rather than known behaviour:
 
 - `!` binds tightest, then `&`, then `|`. Parentheses override this.
 - Each pattern joined by `&` or `|` has its own letter variables: `11* & *11`
@@ -120,9 +123,8 @@ rather than known behaviour:
 - In a template;anagram, every letter of the answer has to come from the
   anagram, including letters spelled out in the template. If the anagram has
   a `*`, all of its letters have to be used and any others may be.
-- A subpattern can be any pattern, and matches a run of letters. `!` inside
-  parentheses matches any run, including an empty one, that the pattern
-  doesn't. A subpattern in an anagram stays in one piece.
+- `!` inside parentheses matches any run of letters, including an empty one,
+  that the pattern doesn't.
 - `[a-m]` in a choice list is a range.
 
 If you know TEA behaves differently in any of these cases, it's a bug here.

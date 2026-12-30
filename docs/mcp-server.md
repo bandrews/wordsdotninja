@@ -63,7 +63,7 @@ Executes the `nutrimatic_search` tool.
 ### Parameters
 
 - **pattern** (required): Search pattern using Nutrimatic syntax
-- **dictionary** (optional): Dictionary to search ("wikipedia" or "12dicts", default: "wikipedia")
+- **dictionary** (optional): Dictionary to search ("12dicts" or "wikipedia", default: "12dicts")
 - **max_results** (optional): Maximum results to return (1-100, default: 20)
 
 ### Pattern Syntax

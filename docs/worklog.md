@@ -929,3 +929,13 @@ The slash command conversion significantly improves the Discord bot's usability 
 - "Load more" now continues the search being shown, even if the text in the
   search box has been edited since.
 - What works, what doesn't and why: `docs/tea-syntax.md`.
+
+## 2026-12-30 - 12Dicts is the default dictionary
+
+- For the website, the API and the MCP tool, in both backends (the Discord bot
+  already used it). Wikipedia is still available everywhere.
+- Browsers remember the dictionary under a new key, so people who had
+  Wikipedia saved also start from 12Dicts.
+- The front page now honours a saved dictionary; it used to reset to Wikipedia.
+- The syntax guide's "try it" links ask for Wikipedia, which its examples
+  describe.

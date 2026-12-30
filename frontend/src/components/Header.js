@@ -18,6 +18,7 @@ import {
   Settings as SettingsIcon,
 } from '@mui/icons-material';
 import SettingsDialog from './SettingsDialog';
+import { DEFAULT_DICTIONARY } from '../services/dictionary';
 
 function Header({ onQuickRefClick, dictionaries, selectedDictionary, onDictionaryChange, dictionariesLoading }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -62,7 +63,7 @@ function Header({ onQuickRefClick, dictionaries, selectedDictionary, onDictionar
             }}
           >
             <Select
-              value={selectedDictionary || 'wikipedia'}
+              value={selectedDictionary || DEFAULT_DICTIONARY}
               onChange={(e) => onDictionaryChange?.(e.target.value)}
               disabled={dictionariesLoading}
               sx={{
